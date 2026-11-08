@@ -38,26 +38,46 @@ export type Room = {
 };
 
 /**
- * Un réglage de la page Réglages : un `input_number`, `input_boolean` ou
- * `input_datetime` (heure seule) de Home Assistant. Les bornes de l'entité
- * priment ; celles d'ici servent de repli et au mode démo.
+ * Un réglage de la page Réglages : un `input_number` / `number`, un
+ * `input_boolean` / `switch`, un `input_datetime` (heure seule) ou un
+ * `input_select` / `select` de Home Assistant. Les bornes de l'entité priment ;
+ * celles d'ici servent de repli et au mode démo.
+ * - `warning` : avertissement affiché sous le réglage (réglage sensible).
+ * - `options` : libellés des choix d'un `select` (valeur Home Assistant → texte).
+ * - `sleepy` : appareil sur pile, qui ne reçoit le réglage qu'à son prochain réveil.
  */
 export type Setting = {
   entity: string;
   name: string;
   hint?: string;
+  warning?: string;
   min?: number;
   max?: number;
   step?: number;
   unit?: string;
+  options?: Readonly<Record<string, string>>;
+  sleepy?: boolean;
 };
 
-/** Un groupe de réglages ; `schedules: true` y place l'éditeur de plages des pièces. */
+/**
+ * Un groupe de réglages, affiché comme une carte repliable.
+ * - `section` : famille sous laquelle le groupe est rangé (« Chauffage », « Lumières »…) ;
+ *   sans `section`, le groupe reste dans celle du groupe précédent.
+ * - `open` : déplié à la première visite (ensuite, la page retient le choix de l'appareil).
+ * - `schedules: true` y place l'éditeur de plages des pièces.
+ * - `sunWindow` : affiche la plage « sombre » du jour, de (coucher − marge) à
+ *   (lever + marge), `margin` étant un `input_number` en minutes.
+ * - `advanced` : réglages sensibles, repliés sous « Avancé » en bas du groupe.
+ */
 export type SettingsGroup = {
   title: string;
   hint?: string;
+  section?: string;
+  open?: boolean;
   items?: readonly Setting[];
   schedules?: boolean;
+  sunWindow?: { sun: string; margin: string; label: string };
+  advanced?: { hint?: string; items: readonly Setting[] };
 };
 
 export type PrayerSlot = {
@@ -270,7 +290,7 @@ export const CONFIG: MaisonConfig = {
   SETTINGS: {
     groups: [
       {
-        title: "Modes",
+        title: "Modes", section: "Chauffage", open: true,
         items: [
           { entity: "input_boolean.chauffage_ete", name: "Mode été", hint: "Chaudière éteinte, pièces en hors-gel." },
           { entity: "input_boolean.chauffage_vacances", name: "Vacances", hint: "Hors-gel partout." },
@@ -295,6 +315,23 @@ export const CONFIG: MaisonConfig = {
           { entity: "input_datetime.teletravail_debut", name: "Télétravail : début" },
           { entity: "input_datetime.teletravail_fin", name: "Télétravail : fin" },
         ],
+      },
+      {
+        title: "Lumière cuisine", section: "Lumières", hint: "Allumage au mouvement, extinction après le départ.",
+        sunWindow: { sun: "sun.sun", margin: "input_number.cuisine_lumiere_marge_soleil", label: "Les passages allument" },
+        items: [
+          { entity: "number.detecteur_cuisine_motion_timeout", name: "Détecteur : fin de mouvement après", hint: "Annonce « plus personne » ce délai après le dernier mouvement.", warning: "Trop court, la lumière s'éteint quand on ne bouge plus.", min: 5, max: 60, step: 5, unit: "s", sleepy: true },
+          { entity: "input_number.cuisine_lumiere_delai_passage", name: "Après un passage", hint: "Délai ajouté avant d'éteindre, après un simple passage.", min: 0, max: 300, step: 15, unit: "s" },
+          { entity: "input_number.cuisine_lumiere_marge_soleil", name: "Marge coucher / lever", hint: "Plage où un simple passage allume.", min: 0, max: 180, step: 15, unit: "min" },
+          { entity: "input_number.cuisine_lumiere_prolongation", name: "Prolongation", hint: "Après une présence longue, délai avant d'éteindre.", min: 1, max: 15, step: 1, unit: "min" },
+          { entity: "input_number.cuisine_lumiere_securite", name: "Extinction de sécurité", hint: "Sans aucune détection.", min: 10, max: 120, step: 5, unit: "min" },
+        ],
+        advanced: {
+          hint: "Paramètres du module de la lumière.",
+          items: [
+            { entity: "select.lumiere_cuisine_power_on_behavior", name: "Après une coupure de courant", warning: "Garder « Éteinte ».", options: { off: "Éteinte", on: "Allumée", previous: "Comme avant" } },
+          ],
+        },
       },
     ],
     constants: [

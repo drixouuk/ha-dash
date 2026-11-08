@@ -110,16 +110,36 @@ if (PLAN?.sun && !store[PLAN.sun]) store[PLAN.sun] = { state: "above_horizon", a
  */
 const HEURES_DEMO = ["08:30:00", "22:30:00", "09:00:00", "21:00:00"];
 let heure = 0;
-for (const r of SETTINGS?.groups.flatMap((g) => g.items ?? []) ?? []) {
+for (const r of SETTINGS?.groups.flatMap((g) => [...(g.items ?? []), ...(g.advanced?.items ?? [])]) ?? []) {
   if (store[r.entity]) continue;
   const domaine = r.entity.split(".")[0];
-  if (domaine === "input_boolean") store[r.entity] = { state: r.entity.includes("pilotage") || r.entity.includes("preserver") ? "on" : "off", attrs: {} };
+  if (domaine === "select" || domaine === "input_select") {
+    const options = Object.keys(r.options ?? { a: "", b: "" });
+    store[r.entity] = { state: options[0], attrs: { options } };
+  }
+  else if (domaine === "switch") store[r.entity] = { state: "off", attrs: {} };
+  else if (domaine === "input_boolean") store[r.entity] = { state: r.entity.includes("pilotage") || r.entity.includes("preserver") ? "on" : "off", attrs: {} };
   else if (domaine === "input_datetime") store[r.entity] = { state: HEURES_DEMO[heure++ % HEURES_DEMO.length], attrs: { has_date: false, has_time: true } };
   else {
     const min = r.min ?? 0, max = r.max ?? 100, pas = r.step ?? 1;
     const milieu = Math.round((min + max) / 2 / pas) * pas;
     store[r.entity] = { state: String(milieu), attrs: { min, max, step: pas, unit_of_measurement: r.unit } };
   }
+}
+
+// Soleil des plages « sombres » de la page Réglages : coucher à 17:20, lever à 07:50.
+for (const g of SETTINGS?.groups ?? []) {
+  if (!g.sunWindow) continue;
+  const maintenant = new Date(), coucher = new Date(maintenant), lever = new Date(maintenant);
+  coucher.setHours(17, 20, 0, 0); lever.setHours(7, 50, 0, 0);
+  if (coucher <= maintenant) coucher.setDate(coucher.getDate() + 1);
+  if (lever <= maintenant) lever.setDate(lever.getDate() + 1);
+  const nuit = coucher > lever;
+  const prec = store[g.sunWindow.sun];
+  store[g.sunWindow.sun] = {
+    state: prec?.state ?? (nuit ? "below_horizon" : "above_horizon"),
+    attrs: { ...prec?.attrs, next_setting: coucher.toISOString(), next_rising: lever.toISOString() },
+  };
 }
 
 /** Dérogations : la première pièce est en réglage manuel encore 47 minutes, les autres non. */
@@ -203,6 +223,7 @@ export function useCall(): Call {
       else if (service === "set_datetime") patch(id, String(data.time));
       else if (service === "set_hvac_mode") patch(id, String(data.hvac_mode));
       else if (service === "set_value") patch(id, String(data.value));
+      else if (service === "select_option") patch(id, String(data.option));
       else if (service === "toggle") patch(id, store[id].state === "on" ? "off" : "on");
       else if (service === "turn_on") patch(id, "on", data.brightness ? { brightness: data.brightness } : undefined);
       else if (service === "turn_off") patch(id, "off");
