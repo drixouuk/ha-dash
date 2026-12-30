@@ -1,24 +1,25 @@
 import { useState } from "react";
-import { AlertTriangle, ArrowDown, ArrowUp, BedDouble, Cloud, CloudFog, CloudLightning, CloudRain, CloudSun, Droplets, Flame, Lightbulb, Monitor, Moon, PlaneTakeoff, Snowflake, Sofa, Sun, WifiOff, Wind } from "lucide-react";
+import { ArrowDown, ArrowUp, BedDouble, Droplets, Flame, Lightbulb, Minus, Monitor, PlaneTakeoff, Plus, Sofa, Square, WifiOff } from "lucide-react";
 import { useCall, useEnt } from "@data";
-import { CITY, COVERS, E, OUTSIDE, ROOMS, USER_NAME, type Room } from "@config";
-import { clock, fmtDuration, greeting, n1, useNow } from "../util";
-import { usePrayers } from "../ui/prayer";
+import { CITY, COVERS, E, LIGHTS, OUTSIDE, QUICK, ROOMS, USER_NAME, type Room } from "@config";
+import { clamp, clock, fmtDuration, greeting, n1, useNow } from "../util";
+import { useHijri, usePrayers } from "../ui/prayer";
+import { meteo } from "../ui/meteo";
+import { useEnvoi } from "../ui/useEnvoi";
+import { ASavoir } from "../ui/ASavoir";
+import { Lampe } from "../ui/Lumieres";
+import { Previsions } from "../ui/Previsions";
+import { Raison } from "../ui/Raison";
+import { Ramadan } from "../ui/Ramadan";
 import { SunArc } from "../ui/SunArc";
 import { PresenceBadge } from "../ui/Presence";
 import { RoomSheet } from "../ui/RoomSheet";
 
 const ROOM_ICON = { sofa: Sofa, bed: BedDouble, desk: Monitor };
-const WEATHER: Record<string, [string, typeof Sun]> = {
-  sunny: ["Ensoleillé", Sun], "clear-night": ["Nuit claire", Moon], partlycloudy: ["Éclaircies", CloudSun], cloudy: ["Nuageux", Cloud],
-  rainy: ["Pluie", CloudRain], pouring: ["Averses", CloudRain], snowy: ["Neige", Snowflake], fog: ["Brouillard", CloudFog],
-  windy: ["Venteux", Wind], lightning: ["Orage", CloudLightning], "lightning-rainy": ["Orage", CloudLightning],
-};
-
 function Weather() {
   const w = useEnt(E.weather);
   if (!w) return null;
-  const [label, Icon] = WEATHER[w.state] ?? [w.state, Cloud];
+  const [label, Icon] = meteo(w.state);
   return (
     <div className="row" style={{ gap: 12 }}>
       <Icon style={{ width: 34, height: 34, color: "var(--brass)", strokeWidth: 1.6 }} />
@@ -38,6 +39,25 @@ function CoverSummary({ ids }: { ids: string[] }) {
   return <b>{avg === 100 ? "Ouverts" : avg === 0 ? "Fermés" : `${avg} %`}</b>;
 }
 
+/** Consigne d'une pièce, réglable d'un doigt sans ouvrir la fiche : c'est le geste le plus fréquent. */
+function Consigne({ room }: { room: Room }) {
+  const clim = useEnt(room.climate);
+  const call = useCall();
+  const a = clim?.attrs ?? {};
+  const recue = Number(a.temperature);
+  const { valeur, demander, derniere } = useEnvoi(recue, (v) => call("climate", "set_temperature", { temperature: v }, room.climate));
+  const inerte = !clim?.ok || clim.state === "off" || !Number.isFinite(recue);
+  const pas = Number(a.target_temp_step ?? 0.5);
+  const regler = (d: number) => demander(clamp(Math.round((derniere() + d) / pas) * pas, Number(a.min_temp ?? 5), Number(a.max_temp ?? 28)));
+  return (
+    <div className="room-consigne" role="group" aria-label={`Consigne ${room.name}`}>
+      <button className="icon-btn" disabled={inerte} onClick={() => regler(-pas)} aria-label={`Baisser la consigne : ${room.name}`}><Minus /></button>
+      <div className="kv"><span>Consigne</span><b className="num" aria-live="polite">{n1(valeur)}°</b></div>
+      <button className="icon-btn" disabled={inerte} onClick={() => regler(pas)} aria-label={`Monter la consigne : ${room.name}`}><Plus /></button>
+    </div>
+  );
+}
+
 function RoomCard({ room, onOpen }: { room: Room; onOpen: () => void }) {
   const temp = useEnt(room.temp);
   const hum = useEnt(room.hum);
@@ -51,34 +71,24 @@ function RoomCard({ room, onOpen }: { room: Room; onOpen: () => void }) {
   // plutôt que d'afficher des tirets sans explication.
   const indisponible = !clim || !clim.ok;
   return (
-    <button className="card room tap" style={{ ["--c" as string]: room.color, opacity: indisponible ? 0.55 : 1 }} onClick={onOpen} aria-label={`Ouvrir ${room.name}`}>
-      <div className="row between" style={{ position: "relative" }}>
-        <div className="row" style={{ gap: 9 }}><Icon style={{ width: 20, height: 20 }} /><b style={{ fontSize: 16 }}>{room.name}</b></div>
+    <div className="card room tap" style={{ ["--c" as string]: room.color, opacity: indisponible ? 0.55 : 1 }}>
+      <div className="row between">
+        {/* Le bouton couvre toute la carte (::after) ; − et + restent au-dessus. */}
+        <button className="room-ouvrir row" onClick={onOpen} aria-label={`Ouvrir ${room.name}`}><Icon style={{ width: 20, height: 20 }} /><b style={{ fontSize: 16 }}>{room.name}</b></button>
         <div className="row wrap" style={{ gap: 6, justifyContent: "flex-end" }}>
           {indisponible ? <span className="badge warn"><WifiOff /> Indisponible</span> : heating ? <span className="badge heat"><Flame /> Chauffe</span> : <span className="badge">Au repos</span>}
           <PresenceBadge entity={room.presence} />
         </div>
       </div>
-      <div className="row" style={{ alignItems: "flex-end", margin: "16px 0 14px", gap: 6 }}>
-        <span className="num big">{n1(temp?.num)}</span><span className="num" style={{ fontSize: 24, paddingBottom: 6, color: "var(--muted)" }}>°C</span>
+      <div className="row between wrap" style={{ margin: "14px 0 12px", gap: "10px 6px" }}>
+        <span className="num big">{n1(temp?.num)}°</span>
+        <Consigne room={room} />
       </div>
       <div className="row" style={{ gap: 20 }}>
-        <div className="kv"><span>Cible</span><b>{n1(Number(clim?.attrs.temperature))}°</b></div>
         <div className="kv"><span>Humidité</span><b>{n1(hum?.num, 0)} %</b></div>
         <div className="kv"><span>Volets</span><CoverSummary ids={room.covers} /></div>
       </div>
-    </button>
-  );
-}
-
-function Alerts() {
-  const covers = COVERS.map((c) => ({ ...c, e: useEnt(c.id) })); // eslint-disable-line react-hooks/rules-of-hooks
-  const bad = covers.filter((c) => !c.e || !c.e.ok);
-  if (!bad.length) return null;
-  return (
-    <div className="alert" role="status">
-      <AlertTriangle />
-      <span>{bad.length === 1 ? `Le volet « ${bad[0].name} » ne répond plus.` : `${bad.length} volets ne répondent plus : ${bad.map((b) => b.name).join(", ")}.`}</span>
+      <Raison room={room} />
     </div>
   );
 }
@@ -99,16 +109,36 @@ function ModeBanner({ entity, name, hint }: { entity: string; name: string; hint
   );
 }
 
-function Quick() {  const call = useCall();
-  const light = useEnt(E.light);
-  const away = useEnt(E.modes[0].entity);
+/** Bascule d'une entité : la flèche dit l'effet du bouton pour un volet, la couleur dit l'état pour le reste. */
+function Bascule({ entity, name }: { entity: string; name: string }) {
+  const e = useEnt(entity);
+  const call = useCall();
+  const domaine = entity.split(".")[0];
+  if (domaine === "cover") {
+    const bouge = e?.state === "opening" || e?.state === "closing";
+    const ferme = e?.state === "closed";
+    return (
+      <button
+        className="chip" disabled={!e?.ok} aria-label={`${name} : ${bouge ? "arrêter" : ferme ? "ouvrir" : "fermer"}`}
+        onClick={() => call("cover", bouge ? "stop_cover" : ferme ? "open_cover" : "close_cover", {}, entity)}
+      >
+        {bouge ? <Square /> : ferme ? <ArrowUp /> : <ArrowDown />} {name}
+      </button>
+    );
+  }
+  const Icone = domaine === "input_boolean" ? PlaneTakeoff : Lightbulb;
+  return <button className={`chip${e?.on ? " on" : ""}`} disabled={!e?.ok} aria-pressed={e?.on === true} onClick={() => call(domaine, "toggle", {}, entity)}><Icone /> {name}</button>;
+}
+
+function Quick() {
+  const call = useCall();
+  if (!QUICK?.length) return null;
   const ids = COVERS.map((c) => c.id);
   return (
-    <div className="scroll-x" aria-label="Actions rapides">
-      <button className="chip" onClick={() => call("cover", "open_cover", {}, ids)}><ArrowUp /> Ouvrir les volets</button>
-      <button className="chip" onClick={() => call("cover", "close_cover", {}, ids)}><ArrowDown /> Fermer les volets</button>
-      <button className={`chip${light?.on ? " on" : ""}`} onClick={() => call("light", "toggle", {}, E.light)}><Lightbulb /> Lumière</button>
-      <button className={`chip${away?.on ? " on" : ""}`} onClick={() => call("input_boolean", "toggle", {}, E.modes[0].entity)}><PlaneTakeoff /> Absence</button>
+    <div className="scroll-x" role="group" aria-label="Actions rapides">
+      {QUICK.map((q) => ("covers" in q
+        ? <button key={q.covers} className="chip" onClick={() => call("cover", `${q.covers}_cover`, {}, ids)}>{q.covers === "open" ? <ArrowUp /> : <ArrowDown />} {q.name}</button>
+        : <Bascule key={q.entity} {...q} />))}
     </div>
   );
 }
@@ -116,13 +146,11 @@ function Quick() {  const call = useCall();
 export default function Home() {
   const now = useNow(15_000);
   const { rows, next, nextAt } = usePrayers(now);
-  const month = useEnt(E.islamicMonth);
+  const hijri = useHijri();
   const out = { t: useEnt(OUTSIDE.temp), h: useEnt(OUTSIDE.hum) };
   const demand = useEnt(E.heatDemand);
   const rooms = useEnt(E.heatRooms);
   const solar = useEnt(E.solar);
-  const light = useEnt(E.light);
-  const call = useCall();
   const [open, setOpen] = useState<Room | null>(null);
 
   return (
@@ -143,10 +171,11 @@ export default function Home() {
               <span className="h1" style={{ fontSize: "clamp(34px,7vw,54px)" }}>{next?.label ?? "–"}</span>
               <span className="num" style={{ fontSize: 26, color: "var(--brass)" }}>{clock(nextAt)}</span>
             </div>
-            <div className="sub" style={{ fontWeight: 600 }}>{nextAt ? `dans ${fmtDuration(nextAt.getTime() - now.getTime())}` : ""}{month?.ok ? ` · ${month.state}` : ""}</div>
+            <div className="sub" style={{ fontWeight: 600 }}>{nextAt ? `dans ${fmtDuration(nextAt.getTime() - now.getTime())}` : ""}{hijri.texte ? ` · ${hijri.texte}` : ""}</div>
           </div>
           <div><SunArc rows={rows} now={now} nextKey={next?.key} /></div>
         </div>
+        <Ramadan rows={rows} now={now} />
         <div className="grid" style={{ gridTemplateColumns: "repeat(6, 1fr)", gap: 4, textAlign: "center", marginTop: 6 }}>
           {rows.map((r) => (
             <div key={r.key} style={{ padding: "7px 0", borderRadius: 14, background: r.key === next?.key ? "rgba(242,180,65,.16)" : "transparent" }}>
@@ -159,14 +188,14 @@ export default function Home() {
 
       <div className="stack" style={{ marginTop: 16 }}>
         <Quick />
-        <Alerts />
+        <ASavoir />
         {E.modes.filter((m) => m.banner).map((m) => (
           <ModeBanner key={m.entity} entity={m.entity} name={m.name} hint={m.hint} />
         ))}
       </div>
 
       <section className="section" aria-label="Pièces">
-        <div className="head"><h2 className="h2">Pièces</h2><span className="sub" style={{ fontSize: 13 }}>Touchez une pièce pour la régler</span></div>
+        <div className="head"><h2 className="h2">Pièces</h2><span className="sub" style={{ fontSize: 13 }}>Touchez une pièce pour le détail</span></div>
         <div className="grid cols-3">
           {ROOMS.map((r) => <RoomCard key={r.id} room={r} onOpen={() => setOpen(r)} />)}
         </div>
@@ -188,23 +217,16 @@ export default function Home() {
               <div className="kv"><span>Apport solaire</span><b>{solar?.on ? "Possible" : "Non"}</b></div>
             </div>
           </div>
-          <div className="card" style={light && light.ok ? undefined : { opacity: 0.55 }}>
-            <div className="row between">
+          {LIGHTS.length > 0 && (
+            <div className="card">
               <div className="eyebrow">Éclairage</div>
-              {light && light.ok ? (
-                <button className={`switch${light.on ? " on" : ""}`} onClick={() => call("light", "toggle", {}, E.light)} aria-label="Allumer ou éteindre" aria-pressed={light.on} />
-              ) : (
-                <span className="badge warn"><WifiOff /> Indisponible</span>
-              )}
+              {LIGHTS.map((l) => <Lampe key={l.entity} lampe={l} />)}
             </div>
-            <div className="row" style={{ marginTop: 14, gap: 12 }}>
-              <Lightbulb style={{ width: 20, height: 20, color: light?.on ? "var(--brass)" : "var(--faint)" }} />
-              <input type="range" min={1} max={255} disabled={!light?.on || !light.ok} value={Number(light?.attrs.brightness ?? 0)} aria-label="Luminosité"
-                onChange={(e) => call("light", "turn_on", { brightness: Number(e.target.value) }, E.light)} style={{ flex: 1, accentColor: "#f2b441" }} />
-            </div>
-          </div>
+          )}
         </div>
       </section>
+
+      <Previsions />
 
       <RoomSheet room={open} onClose={() => setOpen(null)} />
     </>

@@ -7,6 +7,8 @@ import { HvacModes, RoomDial } from "../ui/RoomSheet";
 import { PresenceBadge } from "../ui/Presence";
 import { Timeline } from "../ui/Charts";
 import { Derogation } from "../ui/Derogation";
+import { Raison } from "../ui/Raison";
+import { Gaz } from "../ui/Gaz";
 import { Stepper } from "../ui/Stepper";
 
 function ModeSwitch({ entity, name, hint }: { entity: string; name: string; hint: string }) {
@@ -37,6 +39,7 @@ function RoomHeat({ i }: { i: number }) {
         </div>
       </div>
       <RoomDial room={room.name} climate={room.climate} heatingEntity={room.heating} color={room.color} />
+      <Raison room={room} sansManuel />
       <Derogation entity={room.derogation} compact />
       <div style={{ display: "grid", justifyItems: "center", marginTop: 12 }}><HvacModes climate={room.climate} /></div>
     </div>
@@ -136,6 +139,8 @@ export default function Heating() {
         <div className="row between" style={{ marginBottom: 14 }}><h2 className="h2">Heures de chauffe · 7 jours</h2></div>
         <div className="stack">{ROOMS.map((_, i) => <Stat key={i} i={i} max={maxW} />)}</div>
       </section>
+
+      <Gaz />
     </>
   );
 }

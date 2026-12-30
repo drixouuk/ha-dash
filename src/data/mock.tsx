@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { COVERS, E, OUTSIDE, PLAN, ROOMS, SETTINGS } from "@config";
-import { JOURS, toEnt, type Call, type Ent, type Liaison, type Plages, type Point, type Semaine } from "./types";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { COVERS, E, GAS, LIGHTS, OUTSIDE, PLAN, ROOMS, SETTINGS, WATCH } from "@config";
+import { signaler } from "../messages";
+import { JOURS, toEnt, type Call, type Ent, type Liaison, type Plages, type Point, type Prevision, type Semaine, type StatJour } from "./types";
 
 /**
  * Mode démo : mêmes hooks que real.tsx, mais sur des données simulées (sert aux
@@ -10,7 +11,12 @@ import { JOURS, toEnt, type Call, type Ent, type Liaison, type Plages, type Poin
  * jamais du code : la démo fonctionne donc aussi bien avec la configuration
  * d'exemple qu'avec une configuration locale. Seules les valeurs sont simulées,
  * par rôle (pièce, prière, volet…).
+ *
+ * Situations rares à montrer, par l'adresse : `?ramadan`, `?panne` (toutes les
+ * commandes sont refusées), `?kiosque` (compte non administrateur).
  */
+const demande = (cle: string) => new URLSearchParams(window.location.search).has(cle);
+
 type S = { state: string; attrs: Record<string, any> };
 
 /** Heures simulées : [adhan, iqamah] par prière. */
@@ -33,12 +39,12 @@ const PIECES = [
 /** Position simulée par volet, dans l'ordre de `COVERS`. */
 const VOLETS: (number | "unavailable")[] = [100, 100, 35, "unavailable"];
 
-const CONSIGNES = [16, 7, 17];
+const CONSIGNES = [17, 7, 17];
 const MODES = ["off", "off", "off", "on"];
 
 const store: Record<string, S> = {
   [E.weather]: { state: "partlycloudy", attrs: { temperature: 14, humidity: 71, wind_speed: 18, apparent_temperature: 12 } },
-  [E.islamicMonth]: { state: "Rabi' al-Thani", attrs: {} },
+  [E.islamicMonth]: { state: demande("ramadan") ? "Ramadan" : "Rabi' al-Thani", attrs: { jour: 12, mois: demande("ramadan") ? 9 : 4, annee: 1448 } },
   [E.nextPrayer]: { state: "Maghrib", attrs: {} },
   [E.nest]: {
     state: "heat",
@@ -47,7 +53,10 @@ const store: Record<string, S> = {
   [E.heatDemand]: { state: "on", attrs: {} },
   [E.heatRooms]: { state: "1", attrs: {} },
   [E.solar]: { state: "off", attrs: {} },
-  [E.light]: { state: "on", attrs: { brightness: 180, color_temp_kelvin: 3200 } },
+  ...(E.imsak ? { [E.imsak]: { state: "06:04", attrs: {} } } : {}),
+  ...Object.fromEntries(LIGHTS.map((l, i) => [l.entity, l.entity.startsWith("light.") ? { state: i === 0 ? "on" : "off", attrs: { brightness: 180, supported_color_modes: ["color_temp"] } } : { state: "off", attrs: {} }])),
+  ...Object.fromEntries([E.awayMode, E.holidayMode, E.summerMode].filter((x): x is string => !!x).map((id) => [id, { state: "off", attrs: {} }])),
+  ...(E.ecoSetpoint ? { [E.ecoSetpoint]: { state: "17", attrs: { min: 5, max: 26, step: 0.5 } } } : {}),
   [E.plant.lux]: { state: "320", attrs: { unit_of_measurement: "lx" } },
   [E.plant.soil]: { state: "34", attrs: { unit_of_measurement: "%" } },
   [OUTSIDE.temp]: { state: "11.8", attrs: { unit_of_measurement: "°C" } },
@@ -104,6 +113,11 @@ for (const d of PLAN?.devices ?? []) if (!store[d.entity]) store[d.entity] = PAR
 // Soleil du milieu de matinée, pour que la démo 3D montre la lumière entrer par les fenêtres.
 if (PLAN?.sun && !store[PLAN.sun]) store[PLAN.sun] = { state: "above_horizon", attrs: { azimuth: 112, elevation: 24 } };
 
+// Ligne « À savoir » : tout va bien, sauf une pile faible.
+for (const c of WATCH?.contacts ?? []) store[c.entity] ??= { state: "off", attrs: {} };
+(WATCH?.batteries ?? []).forEach((b, i) => { store[b.entity] ??= { state: i === 1 ? "12" : "87", attrs: { unit_of_measurement: "%" } }; });
+for (const d of WATCH?.devices ?? []) store[d.entity] ??= { state: "on", attrs: {} };
+
 /**
  * Réglages de la page Réglages : une valeur plausible par entité, au milieu de
  * ses bornes (arrondie au pas) pour un nombre, heures typiques pour une heure.
@@ -149,7 +163,7 @@ const enDerogation = (minutes: number): S => ({
 });
 ROOMS.forEach((r, i) => {
   if (r.derogation && !store[r.derogation]) store[r.derogation] = i === 0 ? enDerogation(47) : { state: "idle", attrs: { duration: "1:00:00" } };
-  if (r.schedule && !store[r.schedule]) store[r.schedule] = { state: i === 0 ? "on" : "off", attrs: {} };
+  if (r.schedule && !store[r.schedule]) store[r.schedule] = { state: i === 0 ? "on" : "off", attrs: { next_event: new Date(new Date().setHours(22, 30, 0, 0)).toISOString() } };
 });
 
 const listeners = new Set<() => void>();
@@ -204,6 +218,7 @@ function moveCover(id: string, to: number) {
 export function useCall(): Call {
   return (domain, service, data = {}, entityId) => {
     const ids = entityId === undefined ? [] : Array.isArray(entityId) ? entityId : [entityId];
+    if (demande("panne")) { signaler(`${ids[0] ?? `${domain}.${service}`} : commande refusée. Panne simulée.`); return; }
     for (const id of ids) {
       if (!store[id]) continue;
       if (service === "set_cover_position") moveCover(id, Number(data.position));
@@ -234,7 +249,7 @@ export function useCall(): Call {
 
 /** Mode démo : administrateur, sauf avec `?kiosque` dans l'adresse (lecture seule des plages). */
 export function useAdmin(): boolean | null {
-  return !new URLSearchParams(window.location.search).has("kiosque");
+  return !demande("kiosque");
 }
 
 /** Plages typiques : semaine tôt le matin et le soir, week-end en continu. */
@@ -260,6 +275,45 @@ export function usePlages(entity: string): Plages {
     setSemaine(s);
   }, [entity]);
   return { semaine, erreur: null, enregistrer };
+}
+
+/** Prévisions types : un épisode de pluie, puis un radoucissement. */
+const CIELS = ["partlycloudy", "cloudy", "rainy", "rainy", "cloudy", "sunny"];
+export function usePrevisions(_entity: string, type: "hourly" | "daily"): Prevision[] {
+  return useMemo(() => Array.from({ length: type === "hourly" ? 24 : 7 }, (_, i) => {
+    const d = new Date();
+    if (type === "hourly") d.setHours(d.getHours() + i, 0, 0, 0);
+    else { d.setDate(d.getDate() + i); d.setHours(12, 0, 0, 0); }
+    const etat = CIELS[Math.floor(i / (type === "hourly" ? 3 : 1)) % CIELS.length];
+    const temp = type === "hourly" ? 12 + 4 * Math.sin(((d.getHours() - 9) / 24) * Math.PI * 2) : 11 + ((i * 5) % 4);
+    return { t: d.getTime(), etat, temp, min: type === "daily" ? temp - 5 : null, pluie: etat === "rainy" ? 0.4 + (i % 3) : 0 };
+  }), [type]);
+}
+
+/** Statistiques de gaz simulées : eau chaude toute l'année, chauffage selon le froid pendant les saisons. */
+export function useStats(ids: readonly string[], depuis: string): Record<string, StatJour[]> {
+  const cle = ids.join(",");
+  return useMemo(() => {
+    const out: Record<string, StatJour[]> = Object.fromEntries(ids.map((id) => [id, []]));
+    if (!GAS) return out;
+    const r = rnd(20260614);
+    const avantHier = Date.now() - 2 * 86_400_000;
+    for (const d = new Date(`${depuis}T00:00:00`); d.getTime() < avantHier; d.setDate(d.getDate() + 1)) {
+      const t = d.getTime();
+      const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      const rang = (t - new Date(d.getFullYear(), 0, 20).getTime()) / 86_400_000;
+      const temp = 12 - 8 * Math.cos((rang / 365) * Math.PI * 2) + (r() - 0.5) * 5;
+      const chauffe = GAS.heatingSeasons.some((s) => iso >= s.from && (!s.to || iso <= s.to));
+      const kwh = 2.6 + r() * 1.6 + (chauffe ? Math.max(0, 18 - temp) * (0.9 + r() * 0.3) : 0);
+      const poser = (id: string | undefined, change: number | null, mean: number | null = null) => { if (id) out[id]?.push({ t, change, mean }); };
+      poser(GAS.energy, kwh);
+      poser(GAS.cost, kwh * 0.12 + 0.4);
+      GAS.fixedCosts?.forEach((id, i) => poser(id, i === 0 ? 0.4 : 0));
+      poser(GAS.outdoor, null, temp);
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `cle` reprend `ids`
+  }, [cle, depuis]);
 }
 
 // --- historique simulé, déterministe ---

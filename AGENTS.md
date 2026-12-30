@@ -22,6 +22,11 @@ Assistant client), plain CSS. No UI framework, no CSS-in-JS, no state library.
     src/
       config.example.ts   neutral example configuration + the MaisonConfig type
       config.local.ts     real configuration — LOCAL FILE, ignored by git
+      config.store.ts     holds the configuration read from Home Assistant
+      config.runtime.ts   `@config` in real mode (reads config.store)
+      calculs.ts          pure calculations, covered by tests/ (no React, no HA)
+      messages.ts         on-screen messages (refused command…)
+      version.ts          reloads the page when a new build is deployed
       data/
         types.ts          shared contract: Ent, Point, Call
         real.tsx          real Home Assistant connection
@@ -35,14 +40,20 @@ Assistant client), plain CSS. No UI framework, no CSS-in-JS, no state library.
 
 - **`@data`** → `src/data/real.tsx` normally, `src/data/mock.tsx` with `--mode
   mock`. Both export exactly the same API: `Connection`, `useEnt(id)`,
-  `useCall()`, `useHist(ids, hours)`, `useAdmin()` (is the account an
+  `useCall()`, `useHist(ids, hours)`, `useStats(ids, from)` (daily long-term
+  statistics), `usePrevisions(entity, type)` (weather forecast), `useAdmin()` (is the account an
   administrator) and `usePlages(entity, id?)` (read / write a weekly `schedule`). Pages and UI components must never import
   `home-assistant-js-websocket` (or any Home Assistant library) directly: they
   import `@data` and `src/data/types.ts` only.
-- **`@config`** → `src/config.local.ts` if that file exists, otherwise
-  `src/config.example.ts`. Every entity id, room, name and city comes from
-  there. `config.local.ts` is typed with `MaisonConfig` (exported by the
-  example), so `npm run build` fails if a field is missing or mistyped.
+- **`@config`** → in real mode, `src/config.runtime.ts`: the configuration is
+  read **from Home Assistant after login** (`frontend/get_system_data`, key
+  `ha-dash`) and is never in the bundle. `main.tsx` therefore loads `App`
+  lazily, once `Connection` has the configuration; `src/data/real.tsx` must not
+  import `@config`. In mock mode, `src/config.local.ts` if it exists, otherwise
+  `src/config.example.ts` (`CONFIG_EXEMPLE=1` forces the example).
+  `config.local.ts` is the source you edit: it is typed with `MaisonConfig`, so
+  `npm run build` fails if a field is missing, and `npm run deploy` publishes it.
+  It travels as JSON: no function, no `Date`.
 
 Authentication: when the dashboard runs inside Home Assistant (same-origin
 iframe, see `public/panel.js`) it inherits the existing session; otherwise it
@@ -54,10 +65,13 @@ Assistant's login form. See `ouvrirConnexion()` in `src/data/real.tsx`.
     npm ci
     npm run dev:mock        # http://localhost:5173/ — simulated data
     npm run build           # tsc --noEmit + vite build          (real data layer)
+    npm test                # unit tests of src/calculs.ts
     npm run build:mock      # bundle for the online demo         (mock data layer)
     npm run capture         # Playwright screenshots + console error check
 
-`npm run capture` needs the dev server running. Useful options:
+`npm run capture` needs the dev server running (start it with `CONFIG_EXEMPLE=1`
+for any screenshot meant to be published). `?ramadan`, `?panne` and `?kiosque` in
+the address show rare situations in the demo. Useful options:
 `--sortie DIR`, `--heure HH:MM`, `--heures 03:00,07:50,12:00,18:44,21:00`
 (home page at each sky phase), `--pages accueil,climat`, `--url URL`.
 It exits non-zero if a page fails to render or the console logs an error, so it
@@ -69,7 +83,13 @@ works as a smoke test after any change. `CHROME_PATH` selects the browser
 - **Never put a token, password, private address or domain in a versioned
   file.** `/config/www` is served **without authentication**: anything in the
   published bundle is public. `scripts/deploy.sh` forces `VITE_HA_URL` and
-  `VITE_HA_TOKEN` to empty and refuses to publish if a JWT is found in `dist/`.
+  `VITE_HA_TOKEN` to empty, and `scripts/verifier-bundle.mjs` refuses to publish
+  if `dist/` holds a JWT or anything from `config.local.ts` (first name, city,
+  entity ids, floor plan). Never work around that check.
+- **Touch must never change a setting by accident.** Only a visible handle takes
+  the gesture (`touch-action: none` on the handle alone); everywhere else the
+  finger scrolls. Repeated presses go through `useEnvoi` (one order, optimistic
+  display), and a refused command is shown with `signaler()`.
 - **Never commit `src/config.local.ts`, `.env*` or a real host name.** The
   repository ships `src/config.example.ts` only.
 - **Do not add a dependency without a real reason**, and pin exact versions (no

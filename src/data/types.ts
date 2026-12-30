@@ -55,3 +55,9 @@ export function toEnt(id: string, state: string, attrs: Record<string, any> = {}
     on: state === "on" || state === "open" || state === "heat" || state === "heating",
   };
 }
+
+/** Statistique longue durée d'un jour : `change` pour un compteur, `mean` pour une mesure. */
+export interface StatJour { t: number; change: number | null; mean: number | null }
+
+/** Une échéance de prévision météo ; `min` et `pluie` (mm) sont absents de certaines sources. */
+export interface Prevision { t: number; etat: string; temp: number; min: number | null; pluie: number | null }

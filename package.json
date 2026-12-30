@@ -14,8 +14,10 @@
     "dev:mock": "vite --mode mock",
     "build": "tsc --noEmit && vite build",
     "build:mock": "vite build --mode mock --outDir dist-mock",
+    "test": "node --test 'tests/*.test.ts'",
     "capture": "node scripts/capture.mjs",
-    "deploy": "./scripts/deploy.sh"
+    "deploy": "./scripts/deploy.sh",
+    "publish-config": "node scripts/publier-config.mjs"
   },
   "dependencies": {
     "@fontsource-variable/fraunces": "5.3.0",

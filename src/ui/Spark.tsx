@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from "react";
 import type { Point } from "../data/types";
+import { prolonger } from "../calculs";
 import { n1 } from "../util";
 
 type Props = {
@@ -17,10 +18,10 @@ export function Spark({ points, color, unit = "", hours = 24, height = 84, decim
   const box = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<number | null>(null);
   const W = 320;
-  const pts = (points ?? []).filter((p) => p.v !== null) as Array<Point & { v: number }>;
+  const t1 = Date.now();
+  const pts = prolonger(points, t1);
   if (pts.length < 2) return <div style={{ height }} className="sub">Pas encore d'historique</div>;
 
-  const t1 = Date.now();
   const t0 = t1 - hours * 3600_000;
   const vs = pts.map((p) => p.v);
   let lo = Math.min(...vs);

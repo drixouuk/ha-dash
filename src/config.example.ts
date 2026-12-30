@@ -3,10 +3,12 @@
  * typage. Pour l'adapter à votre maison, ne modifiez pas ce fichier : copiez-le
  * en `src/config.local.ts` (ignoré par git, voir docs/ADAPTER.md).
  *
- * L'alias `@config` (vite.config.ts) résout vers `src/config.local.ts` s'il
- * existe, sinon vers ce fichier. `config.local.ts` déclare ses valeurs avec le
- * type `MaisonConfig` exporté ici : `npm run build` (qui lance `tsc`) échoue donc
- * si un champ manque ou change de nature.
+ * En démo, l'alias `@config` (vite.config.ts) résout vers `src/config.local.ts`
+ * s'il existe, sinon vers ce fichier. En mode réel, la configuration est lue dans
+ * Home Assistant après la connexion (voir src/config.store.ts) : elle n'est jamais
+ * dans le bundle. `config.local.ts` déclare ses valeurs avec le type `MaisonConfig`
+ * exporté ici : `npm run build` (qui lance `tsc`) échoue donc si un champ manque ou
+ * change de nature. Elle voyage en JSON : ni fonction ni date dans les valeurs.
  */
 
 export type RoomIcon = "sofa" | "bed" | "desk";
@@ -33,6 +35,8 @@ export type Room = {
    * l'`unique_id` du registre d'entités). Sans lui, le dashboard le retrouve seul.
    */
   scheduleId?: string;
+  /** La pièce ne passe en confort qu'après une présence confirmée (délai dans l'automatisation) : sert à l'expliquer. */
+  confirmPresence?: boolean;
   /** Minuteur de réglage manuel de la pièce (`timer.*`, facultatif) : actif = dérogation en cours. */
   derogation?: string;
 };
@@ -173,6 +177,44 @@ export type Plan = {
   sun?: string;
 };
 
+/** Une lampe : `light.*` (variateur si l'entité a une luminosité) ou `switch.*`. */
+export type Light = { entity: string; name: string; hint?: string };
+
+/**
+ * Bouton d'action rapide de l'accueil, dans l'ordre d'affichage : bascule d'une
+ * entité (`cover`, `light`, `switch`, `input_boolean`), ou ordre à tous les volets.
+ */
+export type QuickAction = { entity: string; name: string } | { covers: "open" | "close"; name: string };
+
+/** Ce que la ligne « À savoir » de l'accueil surveille, en plus des volets. */
+export type Watch = {
+  /** Portes et fenêtres (`binary_sensor`, « on » = ouvert). */
+  contacts?: readonly { entity: string; name: string }[];
+  /** Niveaux de pile (%), états `low`/`middle`/`high`, ou `binary_sensor` de pile faible. */
+  batteries?: readonly { entity: string; name: string }[];
+  /** Seuil de pile faible : un nombre, ou l'`input_number` qui le porte (20 par défaut). */
+  batteryThreshold?: number | string;
+  /** Appareils à signaler quand ils sont injoignables. */
+  devices?: readonly { entity: string; name: string }[];
+};
+
+/**
+ * Suivi du gaz, d'après des statistiques longue durée. Un seul compteur mesure le
+ * chauffage **et** l'eau chaude (sans cuisson au gaz) : hors des saisons de chauffe,
+ * tout est de l'eau chaude, ce qui donne la référence retirée pendant l'hiver.
+ */
+export type Gas = {
+  /** Statistique cumulée en kWh. */
+  energy: string;
+  /** Statistique cumulée du coût total, et celles de sa part fixe (abonnement, taxes fixes). */
+  cost?: string;
+  fixedCosts?: readonly string[];
+  /** Température extérieure (statistique avec moyenne), pour les degrés-jours. */
+  outdoor?: string;
+  /** Saisons de chauffe, « AAAA-MM-JJ » ; sans `to`, la saison est en cours. */
+  heatingSeasons: readonly { from: string; to?: string }[];
+};
+
 export type MaisonConfig = {
   /** Prénom affiché dans la salutation de l'accueil. */
   USER_NAME: string;
@@ -181,6 +223,13 @@ export type MaisonConfig = {
   ROOMS: readonly Room[];
   OUTSIDE: { name: string; color: string; temp: string; hum: string };
   COVERS: readonly { id: string; name: string; room: string }[];
+  LIGHTS: readonly Light[];
+  /** Actions rapides de l'accueil (facultatif : sans ce champ, la rangée disparaît). */
+  QUICK?: readonly QuickAction[];
+  /** Ligne « À savoir » de l'accueil (facultatif ; les volets muets y sont toujours). */
+  WATCH?: Watch;
+  /** Suivi du gaz (facultatif). */
+  GAS?: Gas;
   /**
    * Page Réglages (facultatif) : les réglages exposés par vos automatisations,
    * par groupe. `constants` liste, en lecture seule dans une section repliée,
@@ -189,13 +238,15 @@ export type MaisonConfig = {
   SETTINGS?: { groups: readonly SettingsGroup[]; constants?: readonly { label: string; value: string }[] };
   /**
    * Plan isométrique du logement avec ses appareils (facultatif) : sans ce
-   * champ, la page « Plan » n'apparaît pas. Attention, le plan finit dans le
-   * bundle publié, servi sans authentification (voir docs/ADAPTER.md).
+   * champ, la page « Plan » n'apparaît pas.
    */
   PLAN?: Plan;
   E: {
     weather: string;
+    /** Mois hijri. Avec les attributs `jour`, `mois` (1 à 12) et `annee`, la date complète s'affiche. */
     islamicMonth: string;
+    /** Heure de l'imsak (facultatif) : pendant le Ramadan, compte à rebours imsak / iftar. */
+    imsak?: string;
     nextPrayer: string;
     prayers: readonly PrayerSlot[];
     /** Thermostat de la chaudière (orchestration), distinct des thermostats de pièce. */
@@ -220,6 +271,13 @@ export type MaisonConfig = {
      * mode été ou vacances). Facultatif, `false` par défaut.
      */
     keepRoomsOn?: boolean;
+    /**
+     * Pour expliquer la consigne d'une pièce (« Hors plage : éco ») : consigne éco,
+     * et interrupteurs d'absence et de vacances. Facultatif.
+     */
+    ecoSetpoint?: string;
+    awayMode?: string;
+    holidayMode?: string;
     setpoints: readonly { entity: string; name: string }[];
     /**
      * Interrupteurs de mode de la maison. `banner: true` les fait apparaître en
@@ -230,7 +288,6 @@ export type MaisonConfig = {
     heatDemand: string;
     heatRooms: string;
     solar: string;
-    light: string;
     plant: { lux: string; soil: string };
   };
 };
@@ -286,6 +343,35 @@ export const CONFIG: MaisonConfig = {
     { id: "cover.chambre", name: "Chambre", room: "chambre" },
     { id: "cover.bureau", name: "Bureau", room: "bureau" },
   ],
+
+  LIGHTS: [
+    { entity: "light.chambre", name: "Lampe chambre" },
+    { entity: "switch.cuisine", name: "Cuisine", hint: "Automatique, au mouvement" },
+  ],
+
+  QUICK: [
+    { entity: "cover.chambre", name: "Volet chambre" },
+    { entity: "light.chambre", name: "Lampe chambre" },
+    { entity: "switch.cuisine", name: "Cuisine" },
+    { entity: "input_boolean.chauffage_absence", name: "Absence" },
+    { covers: "open", name: "Tout ouvrir" },
+    { covers: "close", name: "Tout fermer" },
+  ],
+
+  WATCH: {
+    contacts: [{ entity: "binary_sensor.porte_entree", name: "Porte d'entrée" }],
+    batteries: [
+      { entity: "sensor.salon_radiateur_batterie", name: "Tête du salon" },
+      { entity: "sensor.porte_batterie", name: "Capteur de la porte" },
+    ],
+    batteryThreshold: 20,
+    devices: [{ entity: "climate.chambre_radiateur", name: "Tête de la chambre" }],
+  },
+
+  GAS: {
+    energy: "sensor.gaz_energie", cost: "sensor.gaz_cout_total", fixedCosts: ["sensor.gaz_abonnement"],
+    outdoor: "sensor.exterieur_temperature", heatingSeasons: [{ from: "2025-10-20", to: "2026-04-20" }, { from: "2026-10-20" }],
+  },
 
   SETTINGS: {
     groups: [
@@ -393,6 +479,7 @@ export const CONFIG: MaisonConfig = {
   E: {
     weather: "weather.home",
     islamicMonth: "sensor.islamic_month",
+    imsak: "sensor.imsak",
     nextPrayer: "sensor.next_prayer",
     prayers: [
       { key: "fajr", label: "Fajr", adhan: "sensor.fajr_prayer", iqamah: "sensor.iqamah_fajr" },
@@ -406,6 +493,9 @@ export const CONFIG: MaisonConfig = {
     boilerControl: "input_boolean.pilotage_chaudiere",
     summerMode: "input_boolean.chauffage_ete",
     keepRoomsOn: true,
+    ecoSetpoint: "input_number.consigne_eco",
+    awayMode: "input_boolean.chauffage_absence",
+    holidayMode: "input_boolean.chauffage_vacances",
     setpoints: [
       { entity: "input_number.consigne_eco", name: "Éco" },
       { entity: "input_number.consigne_hors_gel", name: "Hors-gel" },
@@ -420,9 +510,8 @@ export const CONFIG: MaisonConfig = {
     heatDemand: "binary_sensor.demande_chauffe",
     heatRooms: "sensor.pieces_en_demande",
     solar: "binary_sensor.apport_solaire_possible",
-    light: "light.salon",
     plant: { lux: "sensor.plante_illuminance", soil: "sensor.plante_soil_moisture" },
   },
 };
 
-export const { USER_NAME, CITY, ROOMS, OUTSIDE, COVERS, PLAN, SETTINGS, E } = CONFIG;
+export const { USER_NAME, CITY, ROOMS, OUTSIDE, COVERS, LIGHTS, QUICK, WATCH, GAS, PLAN, SETTINGS, E } = CONFIG;
