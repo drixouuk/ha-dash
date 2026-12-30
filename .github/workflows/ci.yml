@@ -19,6 +19,9 @@ jobs:
       - name: Installation des dépendances
         run: npm ci
 
+      - name: Tests
+        run: npm test
+
       - name: Build (mode réel)
         run: npm run build
 

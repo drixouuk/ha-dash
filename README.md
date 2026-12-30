@@ -75,11 +75,12 @@ prayer times, weather, deployment, and the Home Assistant sidebar panel.
 ## Deploy to Home Assistant
 
     cp src/config.example.ts src/config.local.ts   # then edit it
-    HA_HOST=192.0.2.10 npm run deploy              # build, copy, verify over HTTP
+    HA_HOST=192.0.2.10 HA_TOKEN=… npm run deploy   # build, configuration, copy, check
 
 The script publishes to `/config/www/<folder>/` (default `dashboard`) and refuses
-to run without `src/config.local.ts`, so the example configuration can never be
-pushed onto a real instance by accident. Use `HA_DASH_FOLDER=dashboard-test` to
+to run without `src/config.local.ts`. That configuration is stored in Home
+Assistant (administrator token needed) and read after login: it is never in the
+published files. Use `HA_DASH_FOLDER=dashboard-test` to
 try it in a scratch folder first.
 
 To get it in the sidebar, copy the `panel_custom` block from
@@ -94,10 +95,10 @@ the published bundle is readable by anyone who can reach your instance.
 
 - Never build a token into the bundle. `scripts/deploy.sh` forces `VITE_HA_URL`
   and `VITE_HA_TOKEN` to empty and refuses to publish if it finds a JWT in
-  `dist/`. A long-lived token belongs in `.env.local` (ignored by git) for remote
+  `dist/`, or anything from your configuration. A long-lived token belongs in `.env.local` (ignored by git) for remote
   development only.
 - Never put `src/config.local.ts` in `/config/www`: it contains your entity ids,
-  your name and your city. Keep a copy outside `www` if you want a backup.
+  your name, your city and your floor plan. Keep a copy outside `www` if you want a backup.
 - The dashboard inherits the Home Assistant session when it runs inside the
   interface (same-origin iframe), so no credential is stored in the page.
 
@@ -108,7 +109,7 @@ update. To do it by hand:
 
     git switch -c update-deps
     npm install --save-exact <package>@<version>
-    npm ci && npm run build && npm run build:mock
+    npm ci && npm test && npm run build && npm run build:mock
     npm run dev:mock        # and npm run capture for the screenshots
 
 Merge only once CI is green (`.github/workflows/ci.yml`: install + both builds)

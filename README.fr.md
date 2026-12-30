@@ -81,11 +81,12 @@ heures de prière, météo, déploiement et panneau latéral de Home Assistant.
 ## Déployer dans Home Assistant
 
     cp src/config.example.ts src/config.local.ts   # puis adaptez-le
-    HA_HOST=192.0.2.10 npm run deploy              # build, copie, vérification HTTP
+    HA_HOST=192.0.2.10 HA_TOKEN=… npm run deploy   # build, configuration, copie, contrôle
 
 Le script publie dans `/config/www/<dossier>/` (par défaut `dashboard`) et refuse
-de fonctionner sans `src/config.local.ts` : la configuration d'exemple ne peut
-donc pas être publiée par erreur sur une vraie instance. Utilisez
+de fonctionner sans `src/config.local.ts`. Cette configuration est rangée dans
+Home Assistant (jeton d'administrateur requis) et lue après la connexion : elle
+n'est jamais dans les fichiers publiés. Utilisez
 `HA_DASH_FOLDER=dashboard-test` pour essayer dans un dossier à part.
 
 Pour l'avoir dans la barre latérale, recopiez le bloc `panel_custom` de
@@ -100,10 +101,10 @@ se trouve dans le bundle publié est lisible par quiconque atteint votre instanc
 
 - Ne compilez jamais un jeton dans le bundle. `scripts/deploy.sh` force
   `VITE_HA_URL` et `VITE_HA_TOKEN` à vide et refuse de publier s'il trouve un JWT
-  dans `dist/`. Un jeton longue durée se met dans `.env.local` (ignoré par git),
+  dans `dist/`, ou la moindre donnée de votre configuration. Un jeton longue durée se met dans `.env.local` (ignoré par git),
   pour le développement à distance uniquement.
 - Ne placez jamais `src/config.local.ts` dans `/config/www` : il contient vos
-  identifiants d'entités, votre prénom et votre ville. Gardez-en une copie en
+  identifiants d'entités, votre prénom, votre ville et le plan du logement. Gardez-en une copie en
   dehors de `www` si vous voulez une sauvegarde.
 - Le dashboard hérite de la session Home Assistant lorsqu'il s'affiche dans
   l'interface (iframe de même origine) : aucun identifiant n'est stocké dans la
@@ -116,7 +117,7 @@ regroupe toutes les mises à jour npm. À la main :
 
     git switch -c maj-dependances
     npm install --save-exact <paquet>@<version>
-    npm ci && npm run build && npm run build:mock
+    npm ci && npm test && npm run build && npm run build:mock
     npm run dev:mock        # et npm run capture pour les captures
 
 On ne fusionne qu'une fois la CI verte (`.github/workflows/ci.yml` : installation

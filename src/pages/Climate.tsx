@@ -49,7 +49,7 @@ function Plants() {
 
 export default function Climate() {
   const [kind, setKind] = useState<"temp" | "hum">("temp");
-  const [sel, setSel] = useState("salon");
+  const [sel, setSel] = useState(SERIES[0].id);
   const h = useHist(SERIES.map((s) => s[kind]), 24);
   const cur = SERIES.find((s) => s.id === sel)!;
   const h7 = useHist([cur.temp], 168);

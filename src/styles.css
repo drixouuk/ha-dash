@@ -35,7 +35,7 @@ body::before {
 button { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--brass); outline-offset: 3px; border-radius: 10px; }
 .num { font-family: var(--display); font-variant-numeric: lining-nums tabular-nums; font-weight: 500; letter-spacing: -0.02em; }
-.boot { min-height: 100dvh; display: grid; place-items: center; color: var(--muted); }
+.boot { min-height: 100dvh; display: grid; place-items: center; padding: 24px; text-align: center; color: var(--muted); }
 
 /* ---------- Layout ---------- */
 .app { display: flex; min-height: 100dvh; }
@@ -233,7 +233,7 @@ a.chip { color: inherit; text-decoration: none; }
 
 /* ---------- Room card ---------- */
 .room { overflow: hidden; --c: #c98500; }
-.room::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 110px; background: radial-gradient(240px 110px at 0% 0%, color-mix(in srgb, var(--c) 32%, transparent), transparent); pointer-events: none; }
+.room::before { content: ""; position: absolute; z-index: -1; inset: 0 0 auto 0; height: 110px; background: radial-gradient(240px 110px at 0% 0%, color-mix(in srgb, var(--c) 32%, transparent), transparent); pointer-events: none; }
 .room .big { font-size: 54px; line-height: 1; }
 .dotc { width: 10px; height: 10px; border-radius: 50%; background: var(--c); display: inline-block; }
 .kv { display: grid; gap: 2px; }
@@ -241,7 +241,12 @@ a.chip { color: inherit; text-decoration: none; }
 .kv span { color: var(--faint); font-size: 11.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
 
 /* ---------- Dial ---------- */
-.dial { position: relative; width: min(260px, 100%); margin: 0 auto; touch-action: none; user-select: none; }
+.dial { position: relative; width: min(260px, 100%); margin: 0 auto; user-select: none; -webkit-user-select: none; }
+/* Seule la poignée retient le geste : partout ailleurs, le doigt fait défiler la page. */
+.dial-cadran { position: relative; }
+.dial-poignee { position: absolute; aspect-ratio: 1; transform: translate(-50%, -50%); border-radius: 50%; cursor: grab; touch-action: none; z-index: 1; }
+.dial-poignee:focus-visible { border-radius: 50%; outline-offset: -8px; }
+.dial-poignee.off { cursor: default; touch-action: auto; }
 .dial svg { width: 100%; height: auto; display: block; overflow: visible; }
 .dial .mid { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; pointer-events: none; padding-bottom: 6px; }
 .dial .mid .num { font-size: 58px; line-height: 1; }
@@ -249,9 +254,13 @@ a.chip { color: inherit; text-decoration: none; }
 @keyframes breathe { 50% { opacity: .55; } }
 
 /* ---------- Shutter ---------- */
-.win { position: relative; width: 100%; aspect-ratio: 4 / 5; border-radius: 18px; overflow: hidden; touch-action: none; cursor: ns-resize; background: linear-gradient(180deg, #3a4a86 0%, #d9a15a 120%); border: 2px solid rgba(255,255,255,.14); }
+.win { position: relative; width: 100%; aspect-ratio: 4 / 5; border-radius: 18px; overflow: hidden; cursor: ns-resize; background: linear-gradient(180deg, #3a4a86 0%, #d9a15a 120%); border: 2px solid rgba(255,255,255,.14); }
 .win .slats { position: absolute; inset: 0 0 auto 0; background: repeating-linear-gradient(180deg, #2b3252 0 9px, #1d2340 9px 11px); border-bottom: 5px solid #8a93bd; transition: height .35s cubic-bezier(.3,.8,.3,1); box-shadow: 0 10px 20px rgba(0,0,0,.35); }
 .win.drag .slats { transition: none; }
+/* Barre de prise : seule zone sensible au doigt, à cheval sur le bas du tablier. */
+.win-barre { position: absolute; left: 0; right: 0; height: 52px; touch-action: none; cursor: ns-resize; display: grid; place-items: center; }
+.win-barre::before { content: ""; width: 54px; height: 6px; border-radius: 9px; background: var(--text); opacity: .85; box-shadow: 0 2px 8px rgba(0,0,0,.45); }
+.win-barre:focus-visible { outline-offset: -4px; border-radius: 14px; }
 .win .pct { position: absolute; left: 0; right: 0; bottom: 10px; text-align: center; font-size: 30px; text-shadow: 0 2px 12px rgba(0,0,0,.6); }
 .win.off { background: repeating-linear-gradient(45deg, rgba(255,255,255,.05) 0 8px, transparent 8px 16px); border-style: dashed; cursor: default; display: grid; place-items: center; color: var(--faint); text-align: center; padding: 10px; font-weight: 600; font-size: 13px; }
 
@@ -278,6 +287,83 @@ a.chip { color: inherit; text-decoration: none; }
 .stat { font-size: 30px; }
 .scroll-x { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
 .scroll-x::-webkit-scrollbar { display: none; }
+.a-savoir { display: grid; gap: 8px; }
+.a-savoir > div { display: flex; gap: 10px; align-items: center; }
+.room-ouvrir { gap: 9px; padding: 0; border: 0; background: none; cursor: pointer; text-align: left; }
+.room-ouvrir::after { content: ""; position: absolute; inset: 0; border-radius: var(--r); }
+.room-consigne { position: relative; z-index: 1; display: flex; align-items: center; gap: 5px; margin-left: auto; cursor: default; }
+.room-consigne .icon-btn { width: 42px; height: 42px; }
+.room-consigne .kv { text-align: center; min-width: 62px; }
+.room-consigne .kv b { font-size: 21px; font-weight: 500; }
+.raison { display: flex; align-items: center; gap: 7px; margin-top: 12px; color: var(--muted); font-size: 12.5px; font-weight: 600; }
+.raison svg { width: 14px; height: 14px; flex: none; color: var(--faint); }
+.dial + .raison { justify-content: center; text-align: center; }
+.lampe { display: grid; grid-template-columns: 20px 1fr auto; align-items: center; gap: 10px 12px; padding: 12px 0 0; }
+.lampe-icone { width: 20px; height: 20px; }
+.lampe-nom { display: grid; }
+.lampe-nom .sub { font-size: 12.5px; }
+.lampe input[type="range"] { grid-column: 2 / -1; width: 100%; min-height: 28px; margin: 0; accent-color: var(--brass); }
+.ramadan { display: flex; align-items: center; gap: 12px; margin: 10px 0; padding: 10px 14px; border-radius: 18px; background: rgba(242,180,65,.12); border: 1px solid rgba(242,180,65,.28); }
+.ramadan > svg { width: 22px; height: 22px; color: var(--brass); flex: none; }
+.ramadan > div { display: grid; }
+.ramadan b { font-size: 16px; }
+.prev-heures, .prev-jours, .gaz-legende { list-style: none; margin: 0; padding: 0; }
+.prev-heures { display: flex; gap: 4px; margin-top: 12px; overflow-x: auto; scrollbar-width: none; }
+.prev-heures::-webkit-scrollbar { display: none; }
+.prev-heures li { flex: 1 0 52px; display: grid; justify-items: center; gap: 5px; font-size: 12.5px; font-weight: 700; }
+.prev-heures b { font-size: 18px; font-weight: 500; }
+.prev-heures li > svg, .prev-jours li > svg { width: 21px; height: 21px; color: var(--brass); stroke-width: 1.7; }
+.prev-pluie { display: inline-flex; align-items: center; gap: 3px; min-height: 16px; color: var(--muted); font-size: 11px; font-weight: 700; white-space: nowrap; }
+.prev-pluie svg { width: 11px; height: 11px; }
+.prev-jours { display: grid; margin-top: 6px; }
+.prev-jours li { display: grid; grid-template-columns: 1fr 24px 62px 84px; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); }
+.prev-jours li:first-child { border-top: 0; }
+.prev-jours b { font-size: 14px; }
+.prev-jours b::first-letter { text-transform: uppercase; }
+.prev-jours .num { font-size: 17px; text-align: right; }
+.prev-jours .num .sub { font-size: 15px; }
+
+/* ---------- Gaz ---------- */
+/* Paire validée sur fond sombre (contraste et daltonisme) : chauffage / eau chaude. */
+.gaz-chiffres, .gaz-part, .gaz-legende, .gaz-graphe { --chauffage: #e8683a; --eau: #2fa3c7; }
+.gaz-chiffres { display: grid; gap: 14px 24px; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+.gaz-chiffres .kv b { font-size: 30px; font-weight: 500; font-variant-numeric: lining-nums; }
+.gaz-chiffres em { font-style: normal; font-size: 13px; font-weight: 600; }
+i.chauffage { background: var(--chauffage); } i.eau { background: var(--eau); } i.fixe { background: var(--faint); }
+.gaz-part { display: flex; gap: 2px; height: 8px; border-radius: 99px; overflow: hidden; }
+.gaz-part i { flex: 0 1 0; }
+.gaz-legende { display: flex; flex-wrap: wrap; gap: 8px 22px; margin-top: 10px; font-size: 13.5px; }
+.gaz-legende li { display: flex; align-items: center; gap: 8px; }
+.gaz-legende i { width: 10px; height: 10px; border-radius: 3px; }
+.gaz-lecture { min-height: 40px; font-size: 13.5px; }
+.gaz-graphe { display: grid; grid-template-columns: 30px 1fr; height: 150px; margin-top: 8px; }
+.gaz-axe, .gaz-zone { position: relative; }
+.gaz-axe span { position: absolute; right: 8px; transform: translateY(50%); color: var(--faint); font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.gaz-zone { display: flex; }
+.gaz-grille { position: absolute; left: 0; right: 0; height: 1px; background: var(--line); pointer-events: none; }
+.gaz-barre { flex: 1 1 0; min-width: 0; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 2px; padding: 0 1px; border: 0; background: none; cursor: pointer; position: relative; }
+.gaz-barre i { width: 100%; max-width: 24px; flex: none; }
+.gaz-barre i.chauffage, .gaz-barre i.eau.seule { border-radius: 4px 4px 0 0; }
+.gaz-barre.on i { filter: brightness(1.25); }
+.gaz-dates { display: flex; margin: 6px 0 0 30px; font-size: 11px; font-weight: 700; }
+.gaz-dates span { flex: 1 1 0; min-width: 0; text-align: center; white-space: nowrap; }
+.gaz-details summary { cursor: pointer; font-weight: 700; padding: 8px 0; }
+.gaz-tableau { overflow-x: auto; }
+.gaz-tableau table { width: 100%; border-collapse: collapse; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.gaz-tableau th, .gaz-tableau td { padding: 8px 10px; border-top: 1px solid var(--line); text-align: right; white-space: nowrap; }
+.gaz-tableau thead th { border-top: 0; color: var(--faint); font-size: 12px; }
+.gaz-tableau th:first-child { text-align: left; }
+
+/* ---------- Messages (commande refusée…) ---------- */
+.messages { position: fixed; z-index: 60; left: 50%; bottom: 108px; transform: translateX(-50%); width: min(520px, calc(100vw - 24px)); display: grid; gap: 8px; pointer-events: none; }
+@media (min-width: 900px) { .messages { bottom: 24px; } }
+.message { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 14px; border-radius: 18px; background: #2a1a24; border: 1px solid var(--bad); font-weight: 600; font-size: 13.5px; pointer-events: auto; box-shadow: 0 16px 40px -12px rgba(0,0,0,.8); }
+.message > svg { width: 18px; height: 18px; flex: none; color: var(--bad); }
+.message span { flex: 1; }
+.message .icon-btn { width: 40px; height: 40px; flex: none; }
+
+/* Au doigt : 40 px au moins pour les petits boutons. */
+@media (pointer: coarse) { .chip, .seg button, .derog-x { min-height: 40px; } }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 

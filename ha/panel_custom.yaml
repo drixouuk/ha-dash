@@ -25,6 +25,9 @@
 # iframe de même origine. Celle-ci isole le CSS et hérite de la session Home
 # Assistant : aucune reconnexion, aucun jeton à saisir.
 #
+# `?v=1` : Home Assistant met /local en cache 31 jours. Augmenter ce numéro quand
+# panel.js change ; le reste du dashboard se met à jour seul.
+#
 # `embed_iframe: false` : l'iframe est créée par le module lui-même, inutile que
 # Home Assistant en ajoute une seconde couche.
 panel_custom:
@@ -32,6 +35,6 @@ panel_custom:
     sidebar_title: Dashboard
     sidebar_icon: mdi:view-dashboard-variant
     url_path: ha-dashboard
-    module_url: /local/dashboard/panel.js
+    module_url: /local/dashboard/panel.js?v=1
     embed_iframe: false
     require_admin: false

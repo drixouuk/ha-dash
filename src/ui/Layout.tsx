@@ -2,8 +2,9 @@ import { useEffect } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useLiaison } from "@data";
 import { Sky } from "./Sky";
-import { Blinds, Flame, House, MapIcon, MoonStar, Thermometer, WifiOff } from "lucide-react";
+import { Blinds, Flame, House, MapIcon, MoonStar, Thermometer, TriangleAlert, WifiOff, X } from "lucide-react";
 import { PLAN } from "@config";
+import { fermerMessage, useMessages } from "../messages";
 
 const TABS = [
   { to: "/", label: "Accueil", Icon: House },
@@ -14,6 +15,21 @@ const TABS = [
   // La page Plan n'existe que si la configuration décrit un plan.
   ...(PLAN ? [{ to: "/plan", label: "Plan", Icon: MapIcon }] : []),
 ];
+
+/** Commandes refusées ou non envoyées : dites à l'écran, au lieu de rester dans la console. */
+function Messages() {
+  const messages = useMessages();
+  return (
+    <div className="messages" role="alert">
+      {messages.map((m) => (
+        <div key={m.id} className="message">
+          <TriangleAlert aria-hidden="true" /><span>{m.texte}</span>
+          <button className="icon-btn" onClick={() => fermerMessage(m.id)} aria-label="Fermer le message"><X /></button>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export function Layout() {
   const { pathname } = useLocation();
@@ -40,6 +56,7 @@ export function Layout() {
           <span>{liaison === "erreur" ? "Connexion à Home Assistant perdue" : "Reconnexion à Home Assistant…"}</span>
         </div>
       )}
+      <Messages />
       <nav className="dock" aria-label="Navigation principale">
         {TABS.map(({ to, label, Icon }) => (
           <NavLink key={to} to={to} end={to === "/"} className={({ isActive }) => (isActive ? "active" : "")}>

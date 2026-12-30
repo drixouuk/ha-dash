@@ -1,4 +1,7 @@
 import {
+  ERR_CANNOT_CONNECT,
+  ERR_CONNECTION_LOST,
+  ERR_INVALID_AUTH,
   callService as appelerService,
   createConnection,
   createLongLivedTokenAuth,
@@ -19,7 +22,10 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { JOURS, toEnt, type Call, type Creneau, type Ent, type Liaison, type Plages, type Point, type Semaine } from "./types";
+import type { MaisonConfig } from "../config.example";
+import { CLE_CONFIG, poserConfig } from "../config.store";
+import { signaler } from "../messages";
+import { JOURS, toEnt, type Call, type Creneau, type Ent, type Liaison, type Plages, type Point, type Prevision, type Semaine, type StatJour } from "./types";
 
 /* ------------------------------------------------------------------ réglages */
 
@@ -89,13 +95,29 @@ async function ouvrirConnexion(): Promise<{ conn: ConnexionHA; propre: boolean }
   return { conn: await createConnection({ auth }), propre: true };
 }
 
+/**
+ * La librairie rejette avec des **codes numériques** (`throw ERR_CANNOT_CONNECT`,
+ * soit `1`), Home Assistant avec `{ code, message }` : sans traduction, l'écran
+ * afficherait « 1 ».
+ */
 function messageErreur(e: unknown): string {
-  const brut = e instanceof Error ? e.message : String(e);
-  if (brut.includes("ERR_INVALID_AUTH")) return "Authentification refusée par Home Assistant.";
-  if (brut.includes("ERR_CANNOT_CONNECT")) return "Home Assistant est injoignable.";
-  if (brut.includes("ERR_CONNECTION_LOST")) return "Connexion perdue avec Home Assistant.";
-  return brut;
+  if (e === ERR_CANNOT_CONNECT) return "Home Assistant est injoignable.";
+  if (e === ERR_INVALID_AUTH) return "Connexion refusée par Home Assistant.";
+  if (e === ERR_CONNECTION_LOST) return "Connexion perdue avec Home Assistant.";
+  if (e && typeof e === "object" && "message" in e) return String((e as { message: unknown }).message);
+  return typeof e === "number" ? `Erreur de connexion ${e}.` : String(e);
 }
+
+/** Configuration de la maison, rangée dans Home Assistant (voir src/config.store.ts). */
+async function chargerConfig(conn: ConnexionHA): Promise<boolean> {
+  const r = await conn.sendMessagePromise<{ value: MaisonConfig | null }>({ type: "frontend/get_system_data", key: CLE_CONFIG });
+  if (!r?.value) return false;
+  poserConfig(r.value);
+  return true;
+}
+
+/** Délais entre deux essais au démarrage : Home Assistant met une à deux minutes à redémarrer. */
+const ATTENTES = [3, 5, 10, 20, 30];
 
 /* ------------------------------------------------------------------ entités */
 
@@ -126,9 +148,6 @@ function souscrireEntites(abonne: () => void): UnsubscribeFunc {
     abonnes.delete(abonne);
   };
 }
-
-/** Référence stable tant que les entités n'ont pas changé (exigence de `useSyncExternalStore`). */
-const lireEntites = () => entites;
 
 /* ----------------------------------------------------------------- contexte */
 
@@ -171,9 +190,17 @@ export function Connection({ children }: { children: ReactNode }) {
       if (vivant) setEtat((precedent) => ({ ...precedent, statut, erreur }));
     };
 
-    void (async () => {
+    let minuterie: number | undefined;
+    const demarrer = async (essai: number) => {
+      let ouverte: ConnexionHA | null = null;
       try {
         const { conn, propre } = await ouvrirConnexion();
+        if (propre) ouverte = conn;
+        if (vivant && !(await chargerConfig(conn))) {
+          if (propre) conn.close();
+          poserStatut("erreur", "Configuration absente de Home Assistant. Publiez-la avec « npm run deploy ».");
+          return;
+        }
         if (!vivant) {
           // Déconnecté pendant l'ouverture (StrictMode en développement) : on ne
           // laisse pas traîner de socket derrière soi.
@@ -191,12 +218,24 @@ export function Connection({ children }: { children: ReactNode }) {
         conn.addEventListener("disconnected", () => poserStatut("reconnexion"));
         conn.addEventListener("reconnect-error", () => poserStatut("erreur", "Reconnexion impossible."));
       } catch (e) {
-        poserStatut("erreur", messageErreur(e));
+        if (!connexionPropre) ouverte?.close();
+        if (e === ERR_INVALID_AUTH) {
+          // Jeton révoqué ou expiré : réessayer compterait comme des tentatives de connexion
+          // (bannissement d'IP). On l'oublie, et c'est à la personne de se reconnecter.
+          enregistrerJetons(null);
+          poserStatut("erreur", messageErreur(e));
+          return;
+        }
+        const s = ATTENTES[Math.min(essai, ATTENTES.length - 1)];
+        poserStatut("connexion", `${messageErreur(e)} Nouvel essai dans ${s} s…`);
+        if (vivant) minuterie = window.setTimeout(() => void demarrer(essai + 1), s * 1_000);
       }
-    })();
+    };
+    void demarrer(0);
 
     return () => {
       vivant = false;
+      window.clearTimeout(minuterie);
       arreterEntites?.();
       arreterEntites = null;
       // Une connexion héritée appartient au frontend de Home Assistant : on ne la ferme jamais.
@@ -206,7 +245,14 @@ export function Connection({ children }: { children: ReactNode }) {
   }, []);
 
   if (!etat.conn) {
-    return <div className="boot">{etat.erreur ?? "Connexion à Home Assistant…"}</div>;
+    return (
+      <div className="boot" role="status">
+        <div>
+          <div>{etat.erreur ?? "Connexion à Home Assistant…"}</div>
+          {etat.statut === "erreur" && <button className="chip" style={{ marginTop: 16 }} onClick={() => window.location.reload()}>Réessayer</button>}
+        </div>
+      </div>
+    );
   }
 
   return <ContexteConnexion.Provider value={etat}>{children}</ContexteConnexion.Provider>;
@@ -215,8 +261,9 @@ export function Connection({ children }: { children: ReactNode }) {
 /* -------------------------------------------------------------------- hooks */
 
 export function useEnt(id: string): Ent | null {
-  const brutes = useSyncExternalStore(souscrireEntites, lireEntites);
-  const brute = brutes[id];
+  // La librairie garde la référence des entités inchangées : seul le composant
+  // concerné se redessine, et non toute la page à chaque état reçu.
+  const brute = useSyncExternalStore(souscrireEntites, () => entites[id]);
   return useMemo(
     () =>
       brute ? toEnt(id, String(brute.state), (brute.attributes ?? {}) as Record<string, any>) : null,
@@ -225,11 +272,13 @@ export function useEnt(id: string): Ent | null {
 }
 
 export function useCall(): Call {
-  const { conn } = useConnexion();
+  const { conn, statut } = useConnexion();
   return useCallback<Call>(
     (domain, service, data, entityId) => {
-      if (!conn) {
-        console.warn("[HA_DASH] service ignoré, aucune connexion :", domain, service);
+      const premier = Array.isArray(entityId) ? entityId[0] : entityId;
+      const nom = premier ? (entites[premier]?.attributes?.friendly_name ?? premier) : `${domain}.${service}`;
+      if (!conn || statut !== "connecte") {
+        signaler(`${nom} : commande non envoyée, Home Assistant ne répond pas.`);
         return;
       }
       void appelerService(
@@ -238,10 +287,81 @@ export function useCall(): Call {
         service,
         data ?? {},
         entityId ? { entity_id: entityId } : undefined,
-      ).catch((e: unknown) => console.warn("[HA_DASH] service en échec :", domain, service, e));
+      ).catch((e: unknown) => {
+        console.warn("[HA_DASH] service en échec :", domain, service, e);
+        signaler(`${nom} : commande refusée. ${messageErreur(e)}`);
+      });
     },
-    [conn],
+    [conn, statut],
   );
+}
+
+/* --------------------------------------------------- statistiques et météo */
+
+const statsRecues = new Map<string, { a: number; data: Promise<Record<string, StatJour[]>> }>();
+
+/**
+ * Statistiques longue durée, un point par jour depuis `depuis` (« AAAA-MM-JJ »).
+ * `null` pendant la lecture. Gardées une heure : elles ne bougent qu'une fois par jour.
+ */
+export function useStats(ids: readonly string[], depuis: string): Record<string, StatJour[]> | null {
+  const { conn } = useConnexion();
+  const cle = `${depuis}|${ids.join(",")}`;
+  const [data, setData] = useState<Record<string, StatJour[]> | null>(null);
+  useEffect(() => {
+    if (!conn || !ids.length) return;
+    let vivant = true;
+    const lire = () => {
+      let r = statsRecues.get(cle);
+      if (!r || Date.now() - r.a > 3_600_000) {
+        type Ligne = { start: number; change?: number | null; mean?: number | null };
+        r = {
+          a: Date.now(),
+          data: conn
+            .sendMessagePromise<Record<string, Ligne[]>>({
+              type: "recorder/statistics_during_period", start_time: new Date(`${depuis}T00:00:00`).toISOString(),
+              statistic_ids: ids, period: "day", types: ["change", "mean"],
+            })
+            .then((brut) => Object.fromEntries(Object.entries(brut).map(([id, l]) => [id, l.map((x) => ({ t: x.start, change: x.change ?? null, mean: x.mean ?? null }))]))),
+        };
+        statsRecues.set(cle, r);
+      }
+      r.data.then((d) => vivant && setData(d)).catch((e: unknown) => {
+        statsRecues.delete(cle);
+        console.warn("[HA_DASH] statistiques indisponibles :", e);
+        if (vivant) setData({});
+      });
+    };
+    lire();
+    const t = window.setInterval(lire, 3_600_000);
+    return () => { vivant = false; window.clearInterval(t); };
+    // `cle` reprend `ids` et `depuis` (voir useHist).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [conn, cle]);
+  return data;
+}
+
+/** Prévisions météo d'une entité `weather`, tenues à jour par Home Assistant. */
+export function usePrevisions(entity: string, type: "hourly" | "daily"): Prevision[] | null {
+  const { conn } = useConnexion();
+  const [data, setData] = useState<Prevision[] | null>(null);
+  useEffect(() => {
+    if (!conn || !entity) return;
+    let vivant = true;
+    let desabonner: (() => void) | undefined;
+    type Brut = { datetime: string; condition?: string; temperature: number; templow?: number; precipitation?: number };
+    conn
+      .subscribeMessage<{ forecast: Brut[] | null }>(
+        (m) => vivant && setData((m.forecast ?? []).map((f) => ({
+          t: Date.parse(f.datetime), etat: f.condition ?? "", temp: f.temperature, min: f.templow ?? null, pluie: f.precipitation ?? null,
+        }))),
+        { type: "weather/subscribe_forecast", entity_id: entity, forecast_type: type },
+      )
+      .then((f) => { if (vivant) desabonner = f; else f(); })
+      .catch((e: unknown) => console.warn("[HA_DASH] prévisions indisponibles :", e));
+    return () => { vivant = false; desabonner?.(); };
+  }, [conn, entity, type]);
+  return data;
 }
 
 /* ------------------------------------------------------------ compte et plages */

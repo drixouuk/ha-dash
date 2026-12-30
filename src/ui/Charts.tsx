@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { Point } from "../data/types";
+import { moyennesHoraires } from "../calculs";
 import { n1 } from "../util";
 
 /** Frise 24 h des périodes de chauffe (binary_sensor on/off). */
@@ -42,17 +43,8 @@ export function Timeline({ rows }: { rows: { name: string; color: string; points
 export function Heatmap({ points, color, unit }: { points?: Point[]; color: string; unit: string }) {
   const [sel, setSel] = useState<string | null>(null);
   const now = new Date();
-  const sums = new Map<string, { s: number; n: number }>();
-  (points ?? []).forEach((p) => {
-    if (p.v === null) return;
-    const d = new Date(p.t);
-    const ago = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / 86400000);
-    const k = `${ago}-${d.getHours()}`;
-    const c = sums.get(k) ?? { s: 0, n: 0 };
-    c.s += p.v; c.n += 1;
-    sums.set(k, c);
-  });
-  const vals = [...sums.values()].map((c) => c.s / c.n);
+  const moyennes = moyennesHoraires(points, 168, now.getTime());
+  const vals = [...moyennes.values()];
   if (!vals.length) return <div className="sub">Pas encore d'historique</div>;
   const lo = Math.min(...vals);
   const hi = Math.max(...vals);
@@ -68,8 +60,7 @@ export function Heatmap({ points, color, unit }: { points?: Point[]; color: stri
           <div className="r" key={ago}>
             <span>{dayLabel(ago)}</span>
             {Array.from({ length: 24 }, (_, h) => {
-              const c = sums.get(`${ago}-${h}`);
-              const v = c ? c.s / c.n : null;
+              const v = moyennes.get(`${ago}-${h}`) ?? null;
               const label = v === null ? "" : `${dayLabel(ago)} ${String(h).padStart(2, "0")} h — ${n1(v)} ${unit}`;
               return (
                 <i key={h} title={label} onPointerEnter={() => v !== null && setSel(label)} onClick={() => v !== null && setSel(label)}

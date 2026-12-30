@@ -8,10 +8,11 @@ Essentials:
 - The dashboard is a React + TypeScript + Vite app for Home Assistant.
 - `@data` selects the data layer: `src/data/mock.tsx` (demo, `--mode mock`) or
   `src/data/real.tsx` (real Home Assistant, official WebSocket client).
-- `@config` selects the configuration: `src/config.local.ts` (local, **ignored
-  by git**) if present, otherwise `src/config.example.ts`. All entity ids, room
-  names, first name and city live there and nowhere else.
-- Verify any change with `npm run build` (runs `tsc`), `npm run build:mock` and
+- `@config` selects the configuration. Real mode reads it from Home Assistant
+  after login (never in the bundle); the source is `src/config.local.ts` (local,
+  **ignored by git**), published by `npm run deploy`. The demo uses that file if
+  present, otherwise `src/config.example.ts`.
+- Verify any change with `npm test`, `npm run build` (runs `tsc`), `npm run build:mock` and
   `npm run capture` (Playwright, checks the console too).
 - Never commit a token, a password, a private host name or `src/config.local.ts`:
   `/config/www` is served without authentication.

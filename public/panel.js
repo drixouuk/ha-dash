@@ -46,7 +46,9 @@ class HaDashboardPanel extends HTMLElement {
     `;
 
     const iframe = document.createElement('iframe');
-    iframe.src = DASHBOARD_URL;
+    // Home Assistant met /local en cache 31 jours : une adresse nouvelle à chaque ouverture
+    // garantit la dernière version (index.html pèse 1 Ko, les bundles restent en cache).
+    iframe.src = `${DASHBOARD_URL}?v=${Date.now()}`;
     iframe.title = 'Dashboard maison';
 
     this._ajusterHauteur = () => {

@@ -1,17 +1,24 @@
 #!/usr/bin/env bash
 #
-# Construit le dashboard puis le publie dans /config/www/<dossier> de la machine
-# Home Assistant, où il est servi sur /local/<dossier>/.
+# Construit le dashboard, publie la configuration de la maison dans Home Assistant
+# (stockage protégé par la connexion), puis le dashboard dans /config/www/<dossier>,
+# servi sur /local/<dossier>/.
 #
 # Usage :
 #   HA_HOST=192.0.2.10 npm run deploy
-#   HA_HOST=homeassistant.local HA_DASH_FOLDER=dashboard ./scripts/deploy.sh
 #
-# Aucune adresse n'est codée en dur : HA_HOST est obligatoire, les autres
-# variables ont des valeurs par défaut et sont documentées dans .env.example.
-# `base` vaut "./" dans vite.config.ts : le build fonctionne depuis n'importe
-# quel sous-dossier de www/.
+# Aucune adresse n'est codée en dur. Les variables se passent dans l'environnement ou
+# dans `.env.deploy.local` (ignoré par git) ; elles sont décrites dans .env.example.
 set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+if [[ -f .env.deploy.local ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  source .env.deploy.local
+  set +a
+fi
 
 if [[ -z "${HA_HOST:-}" ]]; then
   cat >&2 <<'MESSAGE'
@@ -19,35 +26,17 @@ ERREUR : HA_HOST n'est pas défini (aucune adresse par défaut n'est codée en d
 
     HA_HOST=192.0.2.10 npm run deploy
 
-Variables reconnues (voir .env.example) :
-    HA_HOST          hôte ou IP de la machine Home Assistant   (obligatoire)
-    HA_USER          utilisateur SSH                            (défaut : root)
-    HA_KEY           clé SSH privée                             (défaut : ~/.ssh/HA_VM)
-    HA_PORT          port HTTP de Home Assistant                (défaut : 8123)
-    HA_DASH_FOLDER   dossier dans /config/www                   (défaut : dashboard)
-    HA_PUBLIC_URL    URL publique, affichée à la fin            (facultatif)
-    ALLOW_EXAMPLE    « 1 » pour publier la configuration d'exemple (déconseillé)
+Voir .env.example pour toutes les variables, et docs/ADAPTER.md §Déploiement.
 MESSAGE
   exit 1
 fi
-
-# --------------------------------------------------------------------------
-# GARDE-FOU : sans src/config.local.ts, le build partirait avec la configuration
-# d'exemple (« Alex », entités fictives) et serait publié sur la vraie instance,
-# où toutes les cartes seraient vides. On refuse, sauf demande explicite.
-# --------------------------------------------------------------------------
-if [[ ! -f src/config.local.ts && "${ALLOW_EXAMPLE:-0}" != "1" ]]; then
+# Sans configuration, le dashboard publié n'afficherait qu'un message d'erreur.
+if [[ ! -f src/config.local.ts ]]; then
   cat >&2 <<'MESSAGE'
-ERREUR : src/config.local.ts est absent.
-
-Ce fichier contient la configuration réelle de la maison (prénom, ville,
-identifiants d'entités). Il n'est pas versionné : copiez l'exemple puis adaptez-le.
+ERREUR : src/config.local.ts est absent (configuration réelle de la maison, non versionnée).
 
     cp src/config.example.ts src/config.local.ts
     $EDITOR src/config.local.ts
-
-Pour publier volontairement la version de démonstration (entités fictives),
-relancer avec ALLOW_EXAMPLE=1.
 
 Voir docs/ADAPTER.md pour la liste complète des éléments à adapter.
 MESSAGE
@@ -55,71 +44,82 @@ MESSAGE
 fi
 
 HA_USER="${HA_USER:-root}"
-HA_KEY="${HA_KEY:-$HOME/.ssh/HA_VM}"
 HA_PORT="${HA_PORT:-8123}"
 FOLDER="${HA_DASH_FOLDER:-dashboard}"
-PUBLIC_URL="${HA_PUBLIC_URL:-}"
-
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$ROOT"
-
-SSH_OPTS=(
-  -F /dev/null
-  -o UserKnownHostsFile=/dev/null
-  -o StrictHostKeyChecking=no
-  -o ConnectTimeout=15
-  -o BatchMode=yes
-  -i "$HA_KEY"
-)
-
-# --------------------------------------------------------------------------
-# SÉCURITÉ : /config/www est servi SANS authentification par Home Assistant.
-# Vite grave les variables VITE_* dans le bundle : un jeton présent à la
-# compilation serait lisible par quiconque atteint l'instance. On force donc ces
-# deux variables à vide pour le build publié — le dashboard hérite alors de la
-# session Home Assistant (iframe de même origine) ou affiche son formulaire.
-# --------------------------------------------------------------------------
-echo "==> Build (VITE_HA_URL et VITE_HA_TOKEN forcés à vide)"
-VITE_HA_URL="" VITE_HA_TOKEN="" npm run build
-
-# Garde-fou : aucun jeton JWT (les jetons longue durée de HA commencent par
-# « eyJhbGciOi ») ne doit se retrouver dans le bundle publié.
-if grep -rl 'eyJhbGciOi' dist/assets >/dev/null 2>&1; then
-  echo "ERREUR : un jeton Home Assistant semble présent dans dist/." >&2
-  echo "Publication annulée." >&2
+WWW="${HA_WWW:-/config/www}"
+if [[ ! "$FOLDER" =~ ^[A-Za-z0-9_-]+$ ]]; then
+  echo "ERREUR : HA_DASH_FOLDER ne doit contenir que des lettres, chiffres, « - » et « _ »." >&2
   exit 1
 fi
 
-echo "==> Publication vers ${HA_USER}@${HA_HOST}:/config/www/${FOLDER}"
-ssh "${SSH_OPTS[@]}" "${HA_USER}@${HA_HOST}" \
-  "rm -rf /config/www/${FOLDER} && mkdir -p /config/www/${FOLDER}"
-tar -C dist -czf - . | ssh "${SSH_OPTS[@]}" "${HA_USER}@${HA_HOST}" \
-  "tar -xzf - -C /config/www/${FOLDER}"
-
-verifier() {
-  curl -s -o /dev/null -w '%{http_code}' "http://${HA_HOST}:${HA_PORT}$1"
+# Exécute sur la machine Home Assistant le script sh reçu sur l'entrée standard.
+# HA_SHELL remplace SSH quand il n'y a pas d'accès direct (agent d'hyperviseur, etc.).
+distant() {
+  if [[ -n "${HA_SHELL:-}" ]]; then
+    bash -c "$HA_SHELL"
+  else
+    ssh -F /dev/null -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no -o LogLevel=ERROR \
+      -o ConnectTimeout=15 -o BatchMode=yes ${HA_KEY:+-i "$HA_KEY"} "${HA_USER}@${HA_HOST}" sh
+  fi
 }
 
-index_status="$(verifier "/local/${FOLDER}/index.html")"
-asset="$(sed -n 's/.*src="\.\?\(\/local[^"]*\.js\)".*/\1/p' dist/index.html | head -1)"
-if [[ -z "$asset" ]]; then
-  asset="$(sed -n 's/.*src="\.\/\([^"]*\.js\)".*/\/local\/'"${FOLDER}"'\/\1/p' dist/index.html | head -1)"
+# Vite grave les variables VITE_* dans le bundle, servi sans authentification : on les
+# force à vide. Le dashboard hérite de la session Home Assistant ou affiche son formulaire.
+echo "==> Build"
+VITE_HA_URL="" VITE_HA_TOKEN="" npm run build
+node scripts/verifier-bundle.mjs dist
+
+echo "==> Configuration de la maison → Home Assistant"
+if [[ -n "${HA_CONFIG_CMD:-}" || -n "${HA_TOKEN:-}" ]]; then
+  HA_URL="${HA_URL:-http://${HA_HOST}:${HA_PORT}}" node scripts/publier-config.mjs
+else
+  echo "    ignorée : ni HA_TOKEN ni HA_CONFIG_CMD. À faire au premier déploiement et après"
+  echo "    chaque changement de src/config.local.ts (npm run publish-config)."
 fi
-asset_status="$(verifier "$asset")"
-panel_status="$(verifier "/local/${FOLDER}/panel.js")"
+
+echo "==> Publication dans ${WWW}/${FOLDER}"
+# L'archive voyage en base64 par morceaux (une ligne de commande est souvent limitée à
+# ~128 Ko), dans un dossier d'attente. Le dossier en service n'est remplacé qu'une fois
+# l'archive complète et vérifiée ; les fichiers de l'ancienne version disparaissent.
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+tar -C dist -czf "$TMP/dist.tgz" .
+SOMME="$(md5sum "$TMP/dist.tgz" | cut -d' ' -f1)"
+base64 -w0 "$TMP/dist.tgz" | split -b "${HA_CHUNK:-40000}" -d -a 4 - "$TMP/part."
+ATTENTE="${WWW}/.${FOLDER}.attente"
+printf 'set -e\nrm -rf %q\nmkdir -p %q\n' "$ATTENTE" "$ATTENTE" | distant
+envoyer() { printf "printf '%%s' '%s' > %q\n" "$(cat "$1")" "$ATTENTE/$(basename "$1")" | distant >/dev/null; }
+# Quatre envois à la fois : chaque morceau a son fichier, la somme de contrôle fait foi ensuite.
+en_cours=0
+for part in "$TMP"/part.*; do
+  envoyer "$part" &
+  en_cours=$((en_cours + 1))
+  if ((en_cours >= 4)); then wait -n; en_cours=$((en_cours - 1)); fi
+done
+wait
+distant <<FIN
+set -e
+cd "$ATTENTE"
+cat part.* | base64 -d > dist.tgz
+[ "\$(md5sum dist.tgz | cut -d' ' -f1)" = "$SOMME" ] || { echo "Archive incomplète, rien n'a été remplacé." >&2; exit 1; }
+mkdir neuf && tar -xzf dist.tgz -C neuf
+rm -rf "$ATTENTE/ancien"
+[ ! -d "$WWW/$FOLDER" ] || mv "$WWW/$FOLDER" ancien
+mv neuf "$WWW/$FOLDER"
+cd / && rm -rf "$ATTENTE"
+FIN
 
 echo "==> Vérification"
-echo "    index.html      : HTTP ${index_status}"
-echo "    asset JS        : HTTP ${asset_status} (${asset})"
-echo "    panel.js (menu) : HTTP ${panel_status}"
-
-if [[ "$index_status" != "200" || "$asset_status" != "200" || "$panel_status" != "200" ]]; then
-  echo "ÉCHEC : le dashboard n'est pas servi correctement." >&2
-  exit 1
-fi
-
+BASE="http://${HA_HOST}:${HA_PORT}/local/${FOLDER}"
+echec=0
+while IFS= read -r f; do
+  servi="$(curl -s "${BASE}/${f}?v=${SOMME}" | md5sum | cut -d' ' -f1)"
+  if [[ "$servi" != "$(md5sum "dist/$f" | cut -d' ' -f1)" ]]; then echo "    différent ou absent : $f" >&2; echec=1; fi
+done < <(cd dist && find . -type f | sed 's|^\./||')
+[[ "$echec" == 0 ]] || { echo "ÉCHEC : les fichiers servis ne sont pas ceux du build." >&2; exit 1; }
+echo "    $(find dist -type f | wc -l) fichiers servis, identiques au build."
 echo
-echo "Dashboard local    : http://${HA_HOST}:${HA_PORT}/local/${FOLDER}/index.html"
-if [[ -n "$PUBLIC_URL" ]]; then
-  echo "Dashboard public   : ${PUBLIC_URL%/}/local/${FOLDER}/index.html"
+echo "Dashboard : ${BASE}/index.html"
+if [[ -n "${HA_PUBLIC_URL:-}" ]]; then
+  echo "Public    : ${HA_PUBLIC_URL%/}/local/${FOLDER}/index.html"
 fi

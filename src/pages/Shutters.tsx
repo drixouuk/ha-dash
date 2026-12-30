@@ -10,7 +10,7 @@ export default function Shutters() {
   return (
     <>
       <header className="head-page">
-        <div><div className="eyebrow">Glissez sur la fenêtre pour régler</div><h1 className="h1">Volets</h1></div>
+        <div><div className="eyebrow">Glissez la barre du volet pour régler</div><h1 className="h1">Volets</h1></div>
         <div className="row" style={{ gap: 8 }}>
           <button className="chip" onClick={() => call("cover", "open_cover", {}, ids)}><ArrowUp /> Tout ouvrir</button>
           <button className="chip" onClick={() => call("cover", "close_cover", {}, ids)}><ArrowDown /> Tout fermer</button>

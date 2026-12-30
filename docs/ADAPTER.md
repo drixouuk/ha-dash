@@ -20,8 +20,9 @@ never published. `src/config.example.ts` holds the `MaisonConfig` type: it is th
 authority on which fields must exist. To drop a feature for good, remove its field
 there *and* the matching block in the page that uses it.
 
-`scripts/deploy.sh` refuses to deploy without `src/config.local.ts` (override with
-`ALLOW_EXAMPLE=1` only if you really want to publish the demo data).
+`npm run deploy` stores it **in Home Assistant**, where the dashboard reads it after
+login: it is never part of the published files (see §18–20). `scripts/deploy.sh`
+refuses to run without `src/config.local.ts`.
 
 ## 1. Checklist
 
@@ -39,14 +40,19 @@ there *and* the matching block in the page that uses it.
 | 7c | "Summer mode" switch (boiler off, orchestration paused) | `E.summerMode` (optional) | replace / remove |
 | 7d | Hide the room "Off" button (orchestration turns rooms back on) | `E.keepRoomsOn` (optional) | keep / remove |
 | 8 | Setpoints (eco, frost-free, summer threshold) | `E.setpoints` | replace / remove rows |
-| 9 | House modes (away, holidays, summer, boiler control) | `E.modes` | replace / remove rows || 10 | Heat demand + rooms demanding heat | `E.heatDemand`, `E.heatRooms` | replace / remove |
+| 9 | House modes (away, holidays, summer, boiler control) | `E.modes` | replace / remove rows |
+| 9b | "Why this setpoint?" line of each room | `E.ecoSetpoint`, `E.awayMode`, `E.holidayMode`, `ROOMS[].confirmPresence` (optional) | replace / remove |
+| 9c | Gas card: heating and hot water, kWh and cost | `GAS` (optional) | replace / remove |
+| 10 | Heat demand + rooms demanding heat | `E.heatDemand`, `E.heatRooms` | replace / remove |
 | 10c | Settings page: every setting your automations expose, room schedules, manual-override timers | `SETTINGS`, `ROOMS[].schedule`, `.scheduleId`, `.derogation` | replace / remove |
 | 10b | Isometric floor plan with live devices (optional page) | `PLAN` | replace / remove |
 | 11 | Solar gain indicator | `E.solar` | replace / remove |
-| 12 | A light (kitchen/entrance card) | `E.light` | replace / remove |
+| 12 | Lights of the home page | `LIGHTS` | replace / empty list |
+| 12b | Quick actions of the home page, in order | `QUICK` (optional) | replace / remove |
+| 12c | "À savoir" line: open door, weak batteries, silent devices | `WATCH` (optional) | replace / remove |
 | 13 | Plant sensors (light + soil) | `E.plant` | replace / remove |
 | 14 | Weather entity | `E.weather` | replace |
-| 15 | Prayer times + current Islamic month | `E.prayers`, `E.nextPrayer`, `E.islamicMonth` | replace |
+| 15 | Prayer times + current Islamic month | `E.prayers`, `E.nextPrayer`, `E.islamicMonth`, `E.imsak` (optional) | replace |
 | 16 | The Prières page itself | `src/pages/Prayers.tsx`, `src/App.tsx`, `src/ui/Layout.tsx` | remove |
 | 17 | Dynamic sky + sun arc | `src/ui/Sky.tsx`, `src/ui/SunArc.tsx`, `src/ui/Layout.tsx` | remove if no prayer times |
 | 18 | Deployment target | `HA_HOST` / `HA_DASH_FOLDER`, documented in `.env.example` | replace |
@@ -129,8 +135,28 @@ thermostat (boiler) and three house modes:
   asked to heat", "how many rooms are asking"). Set them to your own sensors or
   remove the fields and the cards that show them.
 
+- `E.ecoSetpoint`, `E.awayMode`, `E.holidayMode` — optional. With the room's
+  `schedule`, `presence` and `derogation`, they feed the line that explains each
+  setpoint (« Hors plage : éco · confort à 21:30 »). The text starts from the
+  setpoint really applied and says nothing when it cannot be explained. The order
+  of priorities is in `raisonConsigne` (`src/calculs.ts`): match it to your
+  automation. Set `confirmPresence: true` on a room that waits for a confirmed
+  presence before switching to comfort.
+
 Nothing in the dashboard *automates* the heating: it reads and writes setpoints.
 Your Home Assistant automations stay in charge.
+
+### 9c. Gas (optional)
+
+`GAS` reads **long-term statistics** (`recorder/statistics_during_period`), for
+example those written by gazpar2haws: `energy` (cumulated kWh), `cost` and
+`fixedCosts` (cumulated euros; the fixed part is the subscription), `outdoor`
+(temperature with a mean). One meter measures heating **and** hot water, so the
+split is an estimate: outside `heatingSeasons` everything is hot water, and the
+average of the last 60 such days is removed from each day of the season. The rest
+is heating, also shown per degree-day (base 18 °C) to compare months at equal cold.
+Add `to` when a season ends and a new row when the next one starts. If gas is also
+used for cooking, it is counted with hot water.
 
 ### 10c. Settings (optional)
 
@@ -208,11 +234,21 @@ and only renders when something changes.
   paste back into `src/config.local.ts`. Dragged positions are only kept in
   that browser until then.
 
-**Privacy:** like the rest of the configuration, the plan ends up in the
-published bundle, which `/config/www` serves without authentication. Leave
-`PLAN` out if the layout of your home must not be reachable that way.
+**Privacy:** like the rest of the configuration, the plan is stored in Home
+Assistant and only sent to a logged-in account. It is not in the published files,
+and `scripts/verifier-bundle.mjs` checks it before every deployment.
 
-### 11–13. Solar, light, plants
+### 11–13. Solar, lights, plants
+
+- `LIGHTS` — `{ entity, name, hint? }`: a `light.*` (with a dimmer if it has a
+  brightness) or a `switch.*`.
+- `QUICK` — buttons under the prayer card, in order: `{ entity, name }` toggles a
+  `cover`, `light`, `switch` or `input_boolean`; `{ covers: "open" | "close", name }`
+  acts on every cover. Put the ones you really use first.
+- `WATCH` — the « À savoir » line, hidden when all is well: `contacts` (on = open),
+  `batteries` (percentage, `low` state or low-battery `binary_sensor`) with
+  `batteryThreshold` (a number or an `input_number`), `devices` to report when they
+  stop answering. Covers are always watched.
 
 Small home cards. Point them at your own entities, or delete the field in
 `src/config.example.ts` and the block that uses it in `src/pages/Home.tsx` /
@@ -220,8 +256,8 @@ Small home cards. Point them at your own entities, or delete the field in
 
 ### 14. Weather
 
-`E.weather` is any `weather.*` entity. The card shows its state, temperature,
-humidity and wind.
+`E.weather` is any `weather.*` entity. The header shows its state, temperature and
+humidity; the home page adds the hourly and daily forecasts the entity supports.
 
 ### 15–17. Prayer times, and the sky that follows them
 
@@ -237,6 +273,9 @@ prayers: [
 
 - The **sensor state** must be a time, either `"18:44"` or an ISO timestamp.
 - `E.nextPrayer` is informational (the sensor naming the next prayer).
+- With the attributes `jour`, `mois` (1–12) and `annee` on `E.islamicMonth`, the
+  full hijri date is shown. During Ramadan (`mois` = 9, or a state starting with
+  « Ramadan ») a countdown to imsak (`E.imsak`) or iftar (Maghrib) appears.
 - `E.islamicMonth` is displayed next to the city; it is optional in practice —
   remove the field and the `month` usage in `src/pages/Prayers.tsx`.
 
@@ -262,17 +301,35 @@ HA_HOST=192.0.2.10 npm run deploy          # your Home Assistant host
 HA_DASH_FOLDER=dashboard                   # folder created under /config/www
 ```
 
-The script builds, copies the static files to `/config/www/<folder>/`, then
-checks that the page, its JS bundle and `panel.js` answer over HTTP. Use a
-**test folder** while experimenting (`HA_DASH_FOLDER=dashboard-test`), then
-switch when you are happy.
+The script builds, checks that nothing private is in the files, stores the
+configuration in Home Assistant, replaces `/config/www/<folder>/` (files of the
+previous version included), then compares every file served over HTTP with the
+build. Variables can live in `.env.deploy.local` (ignored by git); `.env.example`
+lists them, including `HA_SHELL` when the machine has no SSH access. Use a **test
+folder** while experimenting (`HA_DASH_FOLDER=dashboard-test`).
+
+**The configuration.** `/config/www` is served without authentication, so
+`src/config.local.ts` must not end up there. It is stored with
+`frontend/set_system_data` (key `ha-dash`), which needs an **administrator**, and
+read by any logged-in account. Requires a Home Assistant version with
+`frontend/get_system_data` (checked with 2026.12). Give the script `HA_TOKEN` in
+the environment, or publish it alone after a change:
+
+```bash
+HA_URL=http://192.0.2.10:8123 HA_TOKEN=… npm run publish-config
+```
+
+**Updates.** Home Assistant caches `/local` for 31 days. `panel.js` opens a new
+address each time and the page reloads itself when a new build is out, so a
+deployment shows up alone. Only `panel.js` can lag: when it changes, raise the
+`?v=` of `module_url` and restart Home Assistant.
 
 To get the dashboard in the Home Assistant sidebar, copy the block from
 `ha/panel_custom.yaml` into `configuration.yaml` and adjust:
 
 - `sidebar_title` and `sidebar_icon` — free choice;
 - `url_path` — the dashboard's URL (`/ha-dashboard`);
-- `module_url` — `/local/<folder>/panel.js`, matching `HA_DASH_FOLDER`;
+- `module_url` — `/local/<folder>/panel.js?v=1`, matching `HA_DASH_FOLDER`;
 - `public/panel.js`'s `DASHBOARD_URL` — `/local/<folder>/index.html`.
 
 Validate the configuration (Developer tools → Check configuration) and restart
