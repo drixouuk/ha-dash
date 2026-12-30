@@ -23,7 +23,10 @@ function ModeSwitch({ entity, name, hint }: { entity: string; name: string; hint
 function RoomHeat({ i }: { i: number }) {
   const room = ROOMS[i];
   const c = useEnt(room.climate);
-  const heating = c?.attrs.hvac_action === "heating";
+  // « En chauffe » = la tête ouvre sa vanne (room.heating, d'après le TRV), pas
+  // l'hvac_action de Better Thermostat, qui reste à « heating » tant qu'il
+  // réclame de la chaleur, même tête fermée (jusqu'à 22 h/jour au bureau).
+  const heating = useEnt(room.heating)?.on === true;
   return (
     <div className="card room" style={{ ["--c" as string]: room.color }}>
       <div className="row between wrap" style={{ position: "relative", marginBottom: 6 }}>
@@ -33,7 +36,7 @@ function RoomHeat({ i }: { i: number }) {
           <PresenceBadge entity={room.presence} />
         </div>
       </div>
-      <RoomDial room={room.name} climate={room.climate} color={room.color} />
+      <RoomDial room={room.name} climate={room.climate} heatingEntity={room.heating} color={room.color} />
       <Derogation entity={room.derogation} compact />
       <div style={{ display: "grid", justifyItems: "center", marginTop: 12 }}><HvacModes climate={room.climate} /></div>
     </div>

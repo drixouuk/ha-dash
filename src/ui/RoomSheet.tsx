@@ -28,8 +28,10 @@ export function HvacModes({ climate }: { climate: string }) {
   );
 }
 
-export function RoomDial({ room, climate, color, disabled = false, disabledReason }: { room?: string; climate: string; color: string; disabled?: boolean; disabledReason?: string }) {
+/** heatingEntity : binary_sensor « la pièce chauffe » ; à défaut, hvac_action du climate. */
+export function RoomDial({ room, climate, heatingEntity, color, disabled = false, disabledReason }: { room?: string; climate: string; heatingEntity?: string; color: string; disabled?: boolean; disabledReason?: string }) {
   const c = useEnt(climate);
+  const chauffe = useEnt(heatingEntity ?? "");
   const call = useCall();
   if (!c) return <div className="sub">Entité introuvable : {climate}</div>;
   const a = c.attrs;
@@ -41,7 +43,7 @@ export function RoomDial({ room, climate, color, disabled = false, disabledReaso
       label={`Consigne ${room ?? ""}`}
       value={Number(a.temperature ?? 19)} current={a.current_temperature != null ? Number(a.current_temperature) : null}
       min={Number(a.min_temp ?? 5)} max={Number(a.max_temp ?? 28)} step={Number(a.target_temp_step ?? 0.5)}
-      heating={a.hvac_action === "heating"} disabled={disabled || !c.ok || c.state === "off"} disabledReason={raison} color={color}
+      heating={heatingEntity ? chauffe?.on === true : a.hvac_action === "heating"} disabled={disabled || !c.ok || c.state === "off"} disabledReason={raison} color={color}
       onCommit={(v) => call("climate", "set_temperature", { temperature: v }, climate)}
     />
   );
@@ -56,7 +58,10 @@ function RoomSheetInner({ room, onClose }: { room: Room; onClose: () => void }) 
   const temp = useEnt(room.temp);
   const hum = useEnt(room.hum);
   const clim = useEnt(room.climate);
-  const heating = clim?.attrs.hvac_action === "heating";
+  // « En chauffe » = la tête ouvre sa vanne (room.heating, d'après le TRV), pas
+  // l'hvac_action de Better Thermostat, qui reste à « heating » tant qu'il
+  // réclame de la chaleur, même tête fermée (jusqu'à 22 h/jour au bureau).
+  const heating = useEnt(room.heating)?.on === true;
   return (
     <Sheet open onClose={onClose} title={room.name}>
       <div className="stack" style={{ gap: 20 }}>
@@ -67,7 +72,7 @@ function RoomSheetInner({ room, onClose }: { room: Room; onClose: () => void }) 
             <PresenceBadge entity={room.presence} />
           </div>
         </div>
-        <RoomDial room={room.name} climate={room.climate} color={room.color} />
+        <RoomDial room={room.name} climate={room.climate} heatingEntity={room.heating} color={room.color} />
         <Derogation entity={room.derogation} />
         <div className="grid" style={{ gridTemplateColumns: "1fr 1fr", gap: 10 }}>
           <div className="card" style={{ padding: 14 }}>

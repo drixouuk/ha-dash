@@ -43,7 +43,10 @@ function RoomCard({ room, onOpen }: { room: Room; onOpen: () => void }) {
   const hum = useEnt(room.hum);
   const clim = useEnt(room.climate);
   const Icon = ROOM_ICON[room.icon];
-  const heating = clim?.attrs.hvac_action === "heating";
+  // « En chauffe » = la tête ouvre sa vanne (room.heating, d'après le TRV), pas
+  // l'hvac_action de Better Thermostat, qui reste à « heating » tant qu'il
+  // réclame de la chaleur, même tête fermée (jusqu'à 22 h/jour au bureau).
+  const heating = useEnt(room.heating)?.on === true;
   // La pièce reste consultable même si son thermostat ne répond pas : on le dit
   // plutôt que d'afficher des tirets sans explication.
   const indisponible = !clim || !clim.ok;
